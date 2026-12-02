@@ -2710,3 +2710,24 @@ fn duplicate_javascript_summary_lines_are_not_checkable_for_either_runner() {
         assert_verdict(&output, 1, "test counts in supplied log", "not checkable");
     }
 }
+
+/// A read-only index or info file must not stop the cleanliness check: the private status snapshot
+/// gets its own writable copies. Running as root hides permission failures, so the unit test on the
+/// copy helper checks the copy's mode directly.
+#[cfg(unix)]
+#[test]
+fn read_only_index_and_info_files_still_allow_a_cleanliness_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    repository.write(".git/info/exclude", "*.log\n");
+    repository.write(".git/info/attributes", "*.txt text\n");
+    for name in ["index", "info/exclude", "info/attributes"] {
+        let path = repository.path().join(".git").join(name);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    let output = repository.check("Tree is clean\n");
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_verdict(&output, 1, "working tree clean", "confirmed");
+}

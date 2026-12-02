@@ -553,13 +553,20 @@ fn snapshot_error(error: std::io::Error) -> String {
 /// index entry that is not older than the index file ("racily clean") and trusts its stat data
 /// otherwise; a copy stamped with the current time would be newer than its entries, so a same-size edit
 /// in the same timestamp tick as the last index write would look clean.
+///
+/// The copy is a new private file written through one handle that then sets the time. It does not
+/// take the source's permissions as `fs::copy` would, because reopening a copy of a read-only
+/// index or info file for writing fails for an unprivileged user.
 fn copy_with_mtime(source: &Path, destination: &Path) -> std::io::Result<()> {
-    fs::copy(source, destination)?;
-    let modified = fs::metadata(source)?.modified()?;
-    fs::OpenOptions::new()
-        .write(true)
-        .open(destination)?
-        .set_modified(modified)
+    let mut input = fs::File::open(source)?;
+    let modified = input.metadata()?.modified()?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut output = options.open(destination)?;
+    std::io::copy(&mut input, &mut output)?;
+    output.set_modified(modified)
 }
 
 fn copy_optional(source: PathBuf, destination: PathBuf) -> Result<(), String> {
@@ -597,4 +604,43 @@ fn index_stamp(path: &std::path::Path) -> Result<Option<IndexStamp>, String> {
             metadata.ctime_nsec(),
         ),
     }))
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    /// A read-only source (an index or info file with mode 0444) must still give a private copy that
+    /// the snapshot can stamp, and the copy keeps the source's modification time. Root bypasses the
+    /// permission check, so the destination's mode is asserted directly.
+    #[test]
+    fn copies_of_read_only_files_stay_writable_and_keep_their_time() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("index");
+        let destination = directory.path().join("copy");
+        fs::write(&source, "fixture").unwrap();
+        let modified =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let mut permissions = fs::metadata(&source).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&source, permissions).unwrap();
+
+        copy_with_mtime(&source, &destination).unwrap();
+
+        let metadata = fs::metadata(&destination).unwrap();
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "fixture");
+        assert_eq!(metadata.modified().unwrap(), modified);
+        assert!(!metadata.permissions().readonly());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        }
+    }
 }
