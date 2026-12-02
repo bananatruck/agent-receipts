@@ -201,7 +201,7 @@ A clean-tree check excludes ignored files and describes only its observation tim
 Status and index visibility checks use a private copy of the index.
 Changes to the live index identity, size, or timestamps during the check make cleanliness not checkable.
 Configured clean or process filters, hidden index entries marked assume-unchanged or skip-worktree, and submodule worktrees make cleanliness not checkable.
-File actions on submodule entries are also not checkable.
+File actions on directories and submodule entries are also not checkable.
 File checks inspect stored HEAD entries without following intermediate symlinks.
 The Markdown parser supports the documented line grammar, code fences, indentation, and list prefixes; it is not a general Markdown renderer.
 Terminal tables and errors raised while reading input or evidence escape controls and Unicode format characters, including bidirectional overrides.

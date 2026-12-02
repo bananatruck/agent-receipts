@@ -214,9 +214,13 @@ impl Repository {
                         PathAction::Renamed { from, to } => from.iter().chain(std::iter::once(to)).collect(),
                     };
                     for path in paths {
-                        if self.entry_mode(&base, path)?.as_deref() == Some("160000")
-                            || self.entry_mode(&head, path)?.as_deref() == Some("160000") {
+                        let modes = [self.entry_mode(&base, path)?, self.entry_mode(&head, path)?];
+                        if modes.iter().any(|mode| mode.as_deref() == Some("160000")) {
                             return Err("file actions do not check submodule entries".into());
+                        }
+                        // The diff lists the files inside a directory, never the directory itself.
+                        if modes.iter().any(|mode| mode.as_deref() == Some("040000")) {
+                            return Err("file actions do not check directories; name each file".into());
                         }
                     }
                 }

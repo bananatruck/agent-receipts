@@ -777,6 +777,31 @@ fn file_actions_do_not_confirm_gitlinks_or_their_contents() {
     }
 }
 
+/// A directory is not a file endpoint: the diff lists the files inside it, never the directory
+/// itself, so an action on a directory that was added or deleted is not checkable rather than
+/// contradicted.
+#[test]
+fn file_actions_on_directories_are_not_checkable() {
+    let repository = Repository::new();
+    repository.write("keep.txt", "kept\n");
+    repository.write("old/a.rs", "old\n");
+    let base = repository.commit();
+    repository.git(&["rm", "-r", "-q", "old"]);
+    repository.write("src/new/a.rs", "new\n");
+    repository.commit();
+    let output = repository.check_with(
+        "Added src/new\nCreated src/new\nDeleted old\nRenamed old to src/new\nAdded src/new/a.rs\nDeleted old/a.rs\n",
+        &["--base", &base],
+        &[],
+    );
+    for line in 1..=4 {
+        assert_verdict(&output, line, "committed path action", "not checkable");
+    }
+    for line in 5..=6 {
+        assert_verdict(&output, line, "committed path action", "confirmed");
+    }
+}
+
 #[test]
 fn bare_push_checks_head_and_explicit_hashes_require_commit_objects() {
     let repository = Repository::new();
