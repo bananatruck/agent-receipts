@@ -2658,3 +2658,55 @@ fn malformed_javascript_summary_lines_are_not_checkable_for_either_runner() {
         assert_verdict(&output, 1, "test counts in supplied log", "not checkable");
     }
 }
+
+/// Each `Test Files`, `Test Suites:` and `Type Errors` summary may appear at most once for either
+/// JavaScript runner. A second well-formed copy is still ambiguous evidence: the statement stays not
+/// checkable instead of being confirmed from the `Tests` line alone.
+#[test]
+fn duplicate_javascript_summary_lines_are_not_checkable_for_either_runner() {
+    let repository = Repository::new();
+    let log = tempfile::NamedTempFile::new().unwrap();
+    for (command, duplicate, summary) in [
+        ("jest", "Type Errors 0 failed", "Tests: 1 passed, 1 total"),
+        (
+            "npx jest",
+            "Type Errors  no errors",
+            "Tests: 1 passed, 1 total",
+        ),
+        (
+            "jest",
+            "Test Files 1 passed (1)",
+            "Tests: 1 passed, 1 total",
+        ),
+        (
+            "jest",
+            "Test Suites: 1 passed, 1 total",
+            "Tests: 1 passed, 1 total",
+        ),
+        (
+            "vitest",
+            "Test Suites: 1 passed, 1 total",
+            "Tests 1 passed (1)",
+        ),
+        ("vitest", "Test Files 1 passed (1)", "Tests 1 passed (1)"),
+        ("npx vitest", "Type Errors 0 failed", "Tests 1 passed (1)"),
+    ] {
+        fs::write(
+            log.path(),
+            format!("$ {command}\n{duplicate}\n{duplicate}\n{summary}\n"),
+        )
+        .unwrap();
+        let output = repository.check_with(
+            &format!("Ran `{command}`, 1 passed\n"),
+            &["--log", &format!("{command}={}", log.path().display())],
+            &[],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{command} {duplicate:?}: {}",
+            stdout(&output)
+        );
+        assert_verdict(&output, 1, "test counts in supplied log", "not checkable");
+    }
+}

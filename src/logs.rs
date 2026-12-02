@@ -516,13 +516,15 @@ impl Runner {
         match self {
             Self::Cargo => cargo_summary(body),
             Self::Pytest => pytest_summary(body),
-            Self::Vitest => {
+            Self::Vitest | Self::Jest => {
+                // Both runners share one summary parser, so the same table
+                // rule applies to both: each `Test Files`, `Test Suites:` and
+                // `Type Errors` summary may appear at most once and must
+                // parse, whichever runner normally prints it. Otherwise the
+                // evidence is ambiguous and the statement is not checkable.
                 vitest_file_summary(body)?;
-                vitest_type_summary(body)?;
-                javascript_summary(body)
-            }
-            Self::Jest => {
                 jest_suite_summary(body)?;
+                type_summary(body)?;
                 javascript_summary(body)
             }
         }
@@ -622,7 +624,7 @@ fn diagnostic(runner: Runner, line: &str) -> Option<Diagnostic> {
     if JAVASCRIPT.contains(&runner) {
         let malformed = (line.starts_with("Test Files") && vitest_file_line(line).is_none())
             || (line.starts_with("Test Suites:") && jest_suite_line(line).is_none())
-            || (line.starts_with("Type Errors") && vitest_type_summary(line).is_none());
+            || (line.starts_with("Type Errors") && type_summary(line).is_none());
         if malformed {
             return Some(Inconsistent);
         }
@@ -702,7 +704,7 @@ fn jest_suites_outside_tests(body: &str) -> bool {
     suites.failed > tests.failed
 }
 
-fn vitest_type_summary(body: &str) -> Option<Option<u64>> {
+fn type_summary(body: &str) -> Option<Option<u64>> {
     static TYPES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^Type Errors\s+([0-9]+) (failed|errors?)$").unwrap());
     let lines: Vec<_> = body
@@ -725,8 +727,7 @@ fn vitest_type_summary(body: &str) -> Option<Option<u64>> {
 }
 
 fn vitest_types_outside_tests(body: &str) -> bool {
-    let (Some(tests), Some(Some(types))) = (javascript_summary(body), vitest_type_summary(body))
-    else {
+    let (Some(tests), Some(Some(types))) = (javascript_summary(body), type_summary(body)) else {
         return false;
     };
     types > tests.failed
