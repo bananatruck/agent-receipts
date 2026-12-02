@@ -230,4 +230,5 @@ Checks run formatting, lint with warnings denied, the full suite, a release buil
 The README records a synthetic report checked against this repository's real history, with captured output.
 The [video script](submission/demo-script.md) fits within three minutes.
 The [submission draft](submission/DEVPOST.md) describes the build and remaining author actions honestly.
-Eligibility, registration, a recorded video, tool disclosure, and final submission remain the author's responsibility.
+The submission draft lists the AI tools used, as the event rules require.
+Eligibility confirmation, registration, the video upload, and final submission remain the author's responsibility.
