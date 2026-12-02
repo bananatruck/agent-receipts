@@ -2768,3 +2768,27 @@ fn unsupported_configuration_is_rejected_before_metadata_is_copied() {
         stdout(&output)
     );
 }
+
+/// The private status snapshot lives in the temporary directory. When that directory is inside the
+/// checked worktree, status would see the snapshot itself as untracked files, so the check refuses
+/// instead of contradicting a clean tree with its own files.
+#[test]
+fn a_temporary_directory_inside_the_worktree_is_not_counted_as_a_change() {
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    let temporary = repository.path().join("scratch");
+    fs::create_dir(&temporary).unwrap();
+    let output = repository.check_with(
+        "Tree is clean\n",
+        &[],
+        &[("TMPDIR", temporary.to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_verdict(&output, 1, "working tree clean", "not checkable");
+    assert!(
+        stdout(&output).contains("inside the working tree"),
+        "{}",
+        stdout(&output)
+    );
+}

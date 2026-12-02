@@ -68,6 +68,8 @@ Missing HEAD makes file, diff, and default-HEAD ancestry evidence unavailable.
 Clean-tree checks include staged, unstaged, and untracked changes, and exclude ignored files.
 Configured clean or process filters, assume-unchanged or skip-worktree index flags, and submodule worktrees make cleanliness not checkable.
 Status and index visibility checks inspect a private index copy for the whole repository, even when --repo selects a subdirectory.
+The private copy lives in the temporary directory, so a temporary directory inside the checked worktree makes cleanliness not checkable instead of counting the copy as untracked files.
+Only regular files are copied into it; an index or info file replaced by a pipe or device makes cleanliness not checkable.
 Changes to the live index identity, size, or timestamps during the check make cleanliness not checkable.
 They describe the observation time rather than a past state.
 

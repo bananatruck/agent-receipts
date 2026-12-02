@@ -385,6 +385,21 @@ impl Repository {
         let before = index_stamp(&index)?;
         let directory =
             tempfile::tempdir().map_err(|e| format!("cannot snapshot Git evidence: {e}"))?;
+        // Status would list the snapshot's own files as untracked changes if the temporary directory
+        // were inside the checked worktree, so refuse rather than contradict a clean tree.
+        let toplevel = self.git(&["rev-parse", "--show-toplevel"])?;
+        if toplevel.status.success() {
+            let toplevel = successful_text(toplevel)?;
+            let toplevel =
+                fs::canonicalize(toplevel.trim_end_matches('\n')).map_err(snapshot_error)?;
+            let snapshot = fs::canonicalize(directory.path()).map_err(snapshot_error)?;
+            if snapshot.starts_with(&toplevel) {
+                return Err(
+                    "the temporary directory is inside the working tree; set TMPDIR outside it"
+                        .into(),
+                );
+            }
+        }
         let snapshot = Self {
             path: self.path.clone(),
             git_dir: Some(directory.path().to_owned()),
