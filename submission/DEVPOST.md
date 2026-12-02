@@ -16,7 +16,7 @@ The README includes a clearly labelled synthetic report checked against this pro
 The project was built by AI coding agents directed by the author.
 Work began on November 24, 2026, after the event's stated start date.
 Implementation followed failing tests for each statement family and used isolated temporary repositories for integration tests.
-The implementation uses Rust, local Git subprocesses, clap for command-line arguments, regex for fixed grammar, serde and serde_json for JSON, and tempfile in tests.
+The implementation uses Rust, local Git subprocesses, clap for command-line arguments, regex for fixed grammar, serde and serde_json for JSON, libc on Unix only so log files open without waiting on a pipe, and tempfile in tests.
 Cargo.toml and Cargo.lock list the dependencies and resolved versions.
 
 Author disclosure: [List the AI coding tools used before submitting.]
