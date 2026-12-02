@@ -185,8 +185,7 @@ On shared machines, install `flock` and wrap each heavy command once with the sa
 This optional procedure requires `flock` in addition to Rust and Git.
 
 ```sh
-mkdir -p ~/overnight-2026-11-17/logs
-CARGO_BUILD_JOBS=2 flock -w 1800 ~/overnight-2026-11-17/logs/heavy.lock cargo build --locked --release
+CARGO_BUILD_JOBS=2 flock -w 1800 /tmp/agent-receipts.lock cargo build --locked --release
 ```
 
 Tests create isolated repositories under the system temp directory.
