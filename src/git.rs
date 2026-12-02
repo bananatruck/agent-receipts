@@ -549,6 +549,27 @@ fn snapshot_error(error: std::io::Error) -> String {
     format!("cannot snapshot Git evidence: {error}")
 }
 
+/// Opens Git metadata for reading only if the opened object is a regular file. Git reads the live
+/// index and info files itself, but a pipe or device in their place could block the copy or feed it
+/// without end. The type is checked on the handle, so a swap after any path check cannot pass, and
+/// on Unix the open does not wait for a pipe's writer. Nonblocking mode does not affect reads from
+/// regular files.
+fn open_regular(source: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(source)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(std::io::Error::other(format!(
+            "{} is not a regular file",
+            source.display()
+        )))
+    }
+}
+
 /// Copies a file into the status snapshot with its modification time. Git compares the contents of an
 /// index entry that is not older than the index file ("racily clean") and trusts its stat data
 /// otherwise; a copy stamped with the current time would be newer than its entries, so a same-size edit
@@ -557,22 +578,9 @@ fn snapshot_error(error: std::io::Error) -> String {
 /// The copy is a new private file written through one handle that then sets the time. It does not
 /// take the source's permissions as `fs::copy` would, because reopening a copy of a read-only
 /// index or info file for writing fails for an unprivileged user.
-///
-/// Only regular files are copied. Git reads the live index and info files itself, but a pipe or
-/// device in their place could block the copy or feed it without end, so the source's type is
-/// checked before it is opened (a pipe blocks on open) and again on the opened handle.
 fn copy_with_mtime(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let not_regular =
-        || std::io::Error::other(format!("{} is not a regular file", source.display()));
-    if !fs::metadata(source)?.is_file() {
-        return Err(not_regular());
-    }
-    let mut input = fs::File::open(source)?;
-    let metadata = input.metadata()?;
-    if !metadata.is_file() {
-        return Err(not_regular());
-    }
-    let modified = metadata.modified()?;
+    let mut input = open_regular(source)?;
+    let modified = input.metadata()?.modified()?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -659,6 +667,25 @@ mod snapshot_tests {
 
     /// Git metadata that is not a regular file, such as an index linked to a device, is refused
     /// instead of copied: a device or pipe can block the copy or feed it without end.
+    /// A pipe put in place of Git metadata must be refused without waiting for a writer, so the
+    /// type check is bound to the opened handle and a swap after any earlier path check cannot block.
+    /// The open runs on a thread so that a regression fails the test instead of hanging it.
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_refused_without_blocking() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("index");
+        let path = std::ffi::CString::new(source.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(open_regular(&source).map(|_| ())));
+        let error = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a pipe blocked")
+            .unwrap_err();
+        assert!(error.to_string().contains("not a regular file"), "{error}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn non_regular_sources_are_refused() {

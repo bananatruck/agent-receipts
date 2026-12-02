@@ -13,3 +13,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 tempfile = "3.15"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
