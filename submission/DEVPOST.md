@@ -34,7 +34,7 @@ The parser accepts documented statement forms rather than arbitrary prose.
 Headings and unsupported assertions remain visible as not checkable and prevent a successful CI exit.
 Cleanliness stays not checkable for configured filters, hidden index flags, or submodule worktrees.
 Git execution precautions do not establish authenticity of a repository or make Git a sandbox.
-Log mappings split at the final equals sign; log paths containing equals signs are unsupported.
+`--log COMMAND=PATH` splits at the final equals sign, so a log path containing an equals sign needs the two-argument form `--log-file COMMAND PATH`.
 The program cannot prove code quality, authorship, or completeness.
 
 ## Before submission
