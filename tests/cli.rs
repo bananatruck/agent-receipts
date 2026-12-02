@@ -2661,7 +2661,8 @@ fn malformed_javascript_summary_lines_are_not_checkable_for_either_runner() {
 
 /// Each `Test Files`, `Test Suites:` and `Type Errors` summary may appear at most once for either
 /// JavaScript runner. A second well-formed copy is still ambiguous evidence: the statement stays not
-/// checkable instead of being confirmed from the `Tests` line alone.
+/// checkable instead of being confirmed from the `Tests` line alone or contradicted by the copies'
+/// failed counts.
 #[test]
 fn duplicate_javascript_summary_lines_are_not_checkable_for_either_runner() {
     let repository = Repository::new();
@@ -2690,6 +2691,20 @@ fn duplicate_javascript_summary_lines_are_not_checkable_for_either_runner() {
         ),
         ("vitest", "Test Files 1 passed (1)", "Tests 1 passed (1)"),
         ("npx vitest", "Type Errors 0 failed", "Tests 1 passed (1)"),
+        // Duplicates that report failures are still unreadable, not an ordinary failure that
+        // contradicts a statement of zero failures.
+        (
+            "jest",
+            "Test Files 1 failed (1)",
+            "Tests: 1 passed, 1 total",
+        ),
+        ("jest", "Type Errors 1 failed", "Tests: 1 passed, 1 total"),
+        (
+            "vitest",
+            "Test Suites: 1 failed, 1 total",
+            "Tests 1 passed (1)",
+        ),
+        ("vitest", "Test Files 1 failed (1)", "Tests 1 passed (1)"),
     ] {
         fs::write(
             log.path(),

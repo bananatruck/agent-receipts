@@ -516,17 +516,8 @@ impl Runner {
         match self {
             Self::Cargo => cargo_summary(body),
             Self::Pytest => pytest_summary(body),
-            Self::Vitest | Self::Jest => {
-                // Both runners share one summary parser, so the same table
-                // rule applies to both: each `Test Files`, `Test Suites:` and
-                // `Type Errors` summary may appear at most once and must
-                // parse, whichever runner normally prints it. Otherwise the
-                // evidence is ambiguous and the statement is not checkable.
-                vitest_file_summary(body)?;
-                jest_suite_summary(body)?;
-                type_summary(body)?;
-                javascript_summary(body)
-            }
+            Self::Vitest | Self::Jest if javascript_tables_unreadable(body) => None,
+            Self::Vitest | Self::Jest => javascript_summary(body),
         }
     }
 
@@ -606,6 +597,9 @@ const RULES: &[(&[Runner], Diagnostic, RulePattern)] = &[
     // Vitest 3.2.4 reporters/base.ts reportTestSummary derives Type Errors
     // by filtering the tests already counted by Tests. Excess is inconsistent.
     (&[Vitest], Inconsistent, Run(vitest_types_outside_tests)),
+    // A malformed or repeated file, suite or type table is unreadable, even
+    // when its copies report failures: it outranks ordinary failures.
+    (JAVASCRIPT, Inconsistent, Run(javascript_tables_unreadable)),
 ];
 
 fn diagnostic(runner: Runner, line: &str) -> Option<Diagnostic> {
@@ -650,6 +644,17 @@ fn vitest_files_outside_tests(body: &str) -> bool {
         return false;
     };
     files.failed > tests.failed
+}
+
+// Both JavaScript runners share one summary parser, so one table rule
+// applies to both: each `Test Files`, `Test Suites:` and `Type Errors`
+// summary may appear at most once and must parse, whichever runner normally
+// prints it. Otherwise the evidence is ambiguous and the statement is not
+// checkable, ahead of any ordinary failure the copies report.
+fn javascript_tables_unreadable(body: &str) -> bool {
+    vitest_file_summary(body).is_none()
+        || jest_suite_summary(body).is_none()
+        || type_summary(body).is_none()
 }
 
 // Vitest 3.2.4 reporters/base.ts reportTestSummary: file categories use
@@ -800,38 +805,43 @@ mod diagnostic_tests {
 
     #[test]
     fn whole_run_diagnostics_are_scoped_and_require_complete_counts() {
-        for (body, owner, expected) in [
-            (
-                "Test Suites: 2 failed, 2 total\nTests: 1 failed, 1 total\n",
-                Jest,
-                Some(Abnormal),
-            ),
-            (
-                "Test Suites: 1 failed, 1 total\nTests: 1 failed, 1 total\n",
-                Jest,
-                None,
-            ),
-            (
-                "Test Suites: 2 failed, 1 total\nTests: 1 failed, 1 total\n",
-                Jest,
-                None,
-            ),
-            (
-                "Type Errors 2 failed\nTests 1 failed (1)\n",
-                Vitest,
-                Some(Inconsistent),
-            ),
-            ("Type Errors 1 failed\nTests 1 failed (1)\n", Vitest, None),
-            ("Type Errors 2 failed\nTests 1 failed (\n", Vitest, None),
-        ] {
+        const JEST: &[Runner] = &[Jest];
+        const VITEST: &[Runner] = &[Vitest];
+        const NONE: &[Runner] = &[];
+        #[rustfmt::skip]
+        let rows: &[(&str, &[Runner], Option<Diagnostic>)] = &[
+            ("Test Suites: 2 failed, 2 total\nTests: 1 failed, 1 total\n", JEST, Some(Abnormal)),
+            ("Test Suites: 1 failed, 1 total\nTests: 1 failed, 1 total\n", NONE, None),
+            // A malformed suite table proves nothing about suites outside
+            // tests; it is unreadable evidence for both JavaScript runners.
+            ("Test Suites: 2 failed, 1 total\nTests: 1 failed, 1 total\n", JAVASCRIPT, Some(Inconsistent)),
+            ("Type Errors 2 failed\nTests 1 failed (1)\n", VITEST, Some(Inconsistent)),
+            ("Type Errors 1 failed\nTests 1 failed (1)\n", NONE, None),
+            ("Type Errors 2 failed\nTests 1 failed (\n", NONE, None),
+            // Repeated tables are unreadable even when every copy parses and
+            // reports failures, for both JavaScript runners.
+            ("Test Files 1 failed (1)\nTest Files 1 failed (1)\nTests 1 passed (1)\n", JAVASCRIPT, Some(Inconsistent)),
+            ("Test Suites: 1 failed, 1 total\nTest Suites: 1 failed, 1 total\nTests: 1 failed, 1 total\n", JAVASCRIPT, Some(Inconsistent)),
+            ("Type Errors 1 failed\nType Errors 1 failed\nTests 1 failed (1)\n", JAVASCRIPT, Some(Inconsistent)),
+        ];
+        for &(body, runners, expected) in rows {
             for runner in [Cargo, Pytest, Vitest, Jest] {
                 assert_eq!(
                     runner.unaccounted_failures(body),
-                    if runner == owner { expected } else { None },
+                    if runners.contains(&runner) {
+                        expected
+                    } else {
+                        None
+                    },
                     "{runner:?}: {body:?}"
                 );
             }
         }
+        // Abnormal evidence keeps its precedence over an unreadable table.
+        let body = "Test Suites: 2 failed, 2 total\nTests: 1 failed, 1 total\n\
+                    Test Files 1 passed (1)\nTest Files 1 passed (1)\n";
+        assert_eq!(Jest.unaccounted_failures(body), Some(Abnormal));
+        assert_eq!(Vitest.unaccounted_failures(body), Some(Inconsistent));
     }
 
     #[test]
