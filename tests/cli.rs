@@ -2836,8 +2836,13 @@ fn a_pipe_in_place_of_the_index_is_refused_without_blocking() {
     while process.try_wait().unwrap().is_none() {
         if started.elapsed() > Duration::from_secs(20) {
             process.kill().unwrap();
-            // Unblock any reader still waiting on the pipe so the fixture can be removed.
-            let _ = fs::OpenOptions::new().write(true).open(&index);
+            // Release any reader still waiting on the pipe. The open does not wait: with no reader
+            // left it fails, which is fine.
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&index);
             panic!("the check blocked on a pipe in place of the index");
         }
         std::thread::sleep(Duration::from_millis(50));
