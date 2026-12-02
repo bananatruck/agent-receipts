@@ -71,6 +71,7 @@ Status and index visibility checks inspect a private index copy for the whole re
 The private copy lives in the temporary directory, so a temporary directory inside the checked worktree makes cleanliness not checkable instead of counting the copy as untracked files.
 Only regular files are copied into it; an index or info file replaced by a pipe or device makes cleanliness not checkable.
 Changes to the live index identity, size, or timestamps during the check make cleanliness not checkable.
+So does a HEAD that resolves to a different commit after status than when the snapshot was prepared; a HEAD moved away and back in between is not detected.
 They describe the observation time rather than a past state.
 
 `--base COMMIT` resolves a local commit and compares its tree with HEAD's tree.

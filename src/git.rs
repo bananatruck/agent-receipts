@@ -404,7 +404,8 @@ impl Repository {
             path: self.path.clone(),
             git_dir: Some(directory.path().to_owned()),
         };
-        self.prepare_status_snapshot(&snapshot)?;
+        let head = self.snapshot_head()?;
+        self.prepare_status_snapshot(&snapshot, &head)?;
         snapshot.check_index_visibility()?;
 
         let output = snapshot.git(&[
@@ -418,6 +419,11 @@ impl Repository {
         // live-index transitions, including flags set and cleared during status.
         if before != index_stamp(&index)? {
             return Err("repository index changed during the working-tree check".into());
+        }
+        // The snapshot compares the tree with the commit HEAD named when it was prepared. A HEAD
+        // that moved since then, without touching the index, would make that a stale comparison.
+        if head != self.snapshot_head()? {
+            return Err("HEAD changed during the working-tree check".into());
         }
         Ok(if status.is_empty() {
             Finding {
@@ -444,7 +450,20 @@ impl Repository {
         ))
     }
 
-    fn prepare_status_snapshot(&self, snapshot: &Self) -> Result<(), String> {
+    /// HEAD as the status snapshot records it: the commit it resolves to, or an unborn branch.
+    fn snapshot_head(&self) -> Result<String, String> {
+        let head = self.git(&["rev-parse", "--verify", "HEAD"])?;
+        if head.status.success() {
+            successful_text(head)
+        } else {
+            // An unborn branch has no committed tree, but its files can still
+            // be inspected. Other HEAD errors remain unavailable evidence.
+            successful_text(self.git(&["symbolic-ref", "HEAD"])?)?;
+            Ok("ref: refs/heads/unborn\n".to_owned())
+        }
+    }
+
+    fn prepare_status_snapshot(&self, snapshot: &Self, head: &str) -> Result<(), String> {
         let directory = snapshot
             .git_dir
             .as_ref()
@@ -462,15 +481,6 @@ impl Repository {
             format!("{objects}\n"),
         )
         .map_err(snapshot_error)?;
-        let head = self.git(&["rev-parse", "--verify", "HEAD"])?;
-        let head = if head.status.success() {
-            successful_text(head)?
-        } else {
-            // An unborn branch has no committed tree, but its files can still
-            // be inspected. Other HEAD errors remain unavailable evidence.
-            successful_text(self.git(&["symbolic-ref", "HEAD"])?)?;
-            "ref: refs/heads/unborn\n".to_owned()
-        };
         fs::write(directory.join("HEAD"), head).map_err(snapshot_error)?;
 
         // git-config(1) --null --list resolves includes in the original repo.
