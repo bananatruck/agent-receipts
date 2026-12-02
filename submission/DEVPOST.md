@@ -2,7 +2,7 @@
 
 Tagline: Check a coding agent's final report against the Git history and test logs it claims to describe.
 
-Demo video: VIDEO_URL_PENDING
+Demo video: https://youtu.be/lc0CDytIBw4
 
 Code: https://github.com/bananatruck/agent-receipts
 
@@ -105,6 +105,6 @@ The tools used on this repository, and what each did:
 
 ## Before submission
 
-The author must confirm student and age eligibility, register, upload the video, replace `VIDEO_URL_PENDING` with its link, and submit.
+The author must confirm student and age eligibility, register, upload the video, replace `https://youtu.be/lc0CDytIBw4` with its link, and submit.
 The intended track is AI, Agentic Systems, Cybersecurity, and Dev Tools.
 No video upload, registration, or submission is claimed here.

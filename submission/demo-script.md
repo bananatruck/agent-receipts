@@ -4,7 +4,7 @@ The video is silent, with burned-in captions, and runs 2 minutes 27 seconds, bel
 Every command and its output were captured from a real run at the recorded commit and rendered without editing; only tab expansion, line wrapping, verdict colours and a highlight on the two test-count rows were added.
 All reports shown are synthetic and labelled as such.
 The test binaries were compiled before the capture, so compilation time is outside the video.
-The video link is VIDEO_URL_PENDING.
+The video link is https://youtu.be/lc0CDytIBw4.
 
 | Time | Screen | Caption in short |
 | --- | --- | --- |
