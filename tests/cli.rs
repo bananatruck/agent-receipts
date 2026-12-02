@@ -2746,3 +2746,25 @@ fn read_only_index_and_info_files_still_allow_a_cleanliness_check() {
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_verdict(&output, 1, "working tree clean", "confirmed");
 }
+
+/// Configuration that rules out a cleanliness check is rejected before any Git metadata is copied
+/// into the private snapshot, so an unusable index is never read for a check that cannot succeed.
+#[cfg(unix)]
+#[test]
+fn unsupported_configuration_is_rejected_before_metadata_is_copied() {
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    repository.git(&["config", "filter.fixture.clean", "cat"]);
+    let index = repository.path().join(".git/index");
+    fs::remove_file(&index).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &index).unwrap();
+    let output = repository.check("Tree is clean\n");
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_verdict(&output, 1, "working tree clean", "not checkable");
+    assert!(
+        stdout(&output).contains("configured clean or process filters"),
+        "{}",
+        stdout(&output)
+    );
+}

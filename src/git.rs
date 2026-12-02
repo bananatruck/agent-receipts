@@ -457,15 +457,6 @@ impl Repository {
             "ref: refs/heads/unborn\n".to_owned()
         };
         fs::write(directory.join("HEAD"), head).map_err(snapshot_error)?;
-        for name in ["index", "info/exclude", "info/attributes"] {
-            copy_optional(self.git_path(name)?, directory.join(name))?;
-        }
-        let shared = successful_text(self.git(&["rev-parse", "--shared-index-path"])?)?;
-        if let Some(path) = shared.strip_suffix('\n').filter(|s| !s.is_empty()) {
-            let source = self.path.join(path);
-            let name = source.file_name().ok_or("invalid shared index path")?;
-            copy_with_mtime(&source, &directory.join(name)).map_err(snapshot_error)?;
-        }
 
         // git-config(1) --null --list resolves includes in the original repo.
         // Copy only data settings used for content and path comparisons. Never
@@ -508,6 +499,18 @@ impl Repository {
             ) {
                 successful_text(self.git(&["config", "--file", target, "--add", key, value])?)?;
             }
+        }
+
+        // Copy the index and info files only after the configuration allows a check, so a check that
+        // cannot succeed never reads them.
+        for name in ["index", "info/exclude", "info/attributes"] {
+            copy_optional(self.git_path(name)?, directory.join(name))?;
+        }
+        let shared = successful_text(self.git(&["rev-parse", "--shared-index-path"])?)?;
+        if let Some(path) = shared.strip_suffix('\n').filter(|s| !s.is_empty()) {
+            let source = self.path.join(path);
+            let name = source.file_name().ok_or("invalid shared index path")?;
+            copy_with_mtime(&source, &directory.join(name)).map_err(snapshot_error)?;
         }
         Ok(())
     }
