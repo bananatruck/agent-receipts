@@ -381,8 +381,13 @@ impl Repository {
     }
 
     fn clean_tree(&self) -> Result<Finding, String> {
-        let index = self.git_path("index")?;
-        let before = index_stamp(&index)?;
+        self.clean_tree_with(|| {})
+    }
+
+    /// The cleanliness check, with `before_status` run after the snapshot is prepared and just
+    /// before status reads the worktree, so tests can change the repository in that window.
+    fn clean_tree_with(&self, before_status: impl FnOnce()) -> Result<Finding, String> {
+        let inputs = self.snapshot_inputs()?;
         let directory =
             tempfile::tempdir().map_err(|e| format!("cannot snapshot Git evidence: {e}"))?;
         // Status would list the snapshot's own files as untracked changes if the temporary directory
@@ -404,10 +409,10 @@ impl Repository {
             path: self.path.clone(),
             git_dir: Some(directory.path().to_owned()),
         };
-        let head = self.snapshot_head()?;
-        self.prepare_status_snapshot(&snapshot, &head)?;
+        self.prepare_status_snapshot(&snapshot, &inputs)?;
         snapshot.check_index_visibility()?;
 
+        before_status();
         let output = snapshot.git(&[
             "status",
             "--porcelain=v1",
@@ -415,16 +420,9 @@ impl Repository {
             "--ignore-submodules=none",
         ])?;
         let status = successful_text(output)?;
-        // Status and visibility checks consume one private index. Also refuse
-        // live-index transitions, including flags set and cleared during status.
-        if before != index_stamp(&index)? {
-            return Err("repository index changed during the working-tree check".into());
-        }
-        // The snapshot compares the tree with the commit HEAD named when it was prepared. A HEAD
-        // that moved since then, without touching the index, would make that a stale comparison.
-        if head != self.snapshot_head()? {
-            return Err("HEAD changed during the working-tree check".into());
-        }
+        // The snapshot rule (SPEC.md, working-tree cleanliness): every input recorded from the live
+        // repository is recorded again after status, and any difference is not checkable.
+        inputs.unchanged_since(&self.snapshot_inputs()?)?;
         Ok(if status.is_empty() {
             Finding {
                 verdict: Verdict::Confirmed,
@@ -463,7 +461,56 @@ impl Repository {
         }
     }
 
-    fn prepare_status_snapshot(&self, snapshot: &Self, head: &str) -> Result<(), String> {
+    /// Records every input the status snapshot takes from the live repository. Files are stamped
+    /// before they are copied, so a change during the copy also shows in the later comparison.
+    fn snapshot_inputs(&self) -> Result<SnapshotInputs, String> {
+        let head = self.snapshot_head()?;
+        let config = successful_text(self.git(&["config", "--null", "--list", "--includes"])?)?;
+        // Reject unsupported configuration before any Git metadata file is read.
+        reject_unsupported_config(&config)?;
+        let mut files = Vec::new();
+        for name in ["index", "info/exclude", "info/attributes"] {
+            let source = self.git_path(name)?;
+            let stamp = file_stamp(&source)?;
+            files.push(SnapshotFile {
+                name: name.to_owned(),
+                source,
+                stamp,
+            });
+        }
+        // A split index names its shared part inside the index, which is stamped above.
+        let shared = successful_text(self.git(&["rev-parse", "--shared-index-path"])?)?;
+        if let Some(path) = shared.strip_suffix('\n').filter(|s| !s.is_empty()) {
+            let source = self.path.join(path);
+            let name = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("invalid shared index path")?
+                .to_owned();
+            // read-cache.c freshen_shared_index touches the shared index on every index read, so its
+            // times change under any reader. Its name carries the hash of its contents, so like an
+            // object it is recorded by name, which the stamped index pins.
+            if file_stamp(&source)?.is_none() {
+                return Err(format!("shared index {} is missing", source.display()));
+            }
+            files.push(SnapshotFile {
+                name,
+                source,
+                stamp: None,
+            });
+        }
+        Ok(SnapshotInputs {
+            head,
+            config,
+            files,
+        })
+    }
+
+    fn prepare_status_snapshot(
+        &self,
+        snapshot: &Self,
+        inputs: &SnapshotInputs,
+    ) -> Result<(), String> {
         let directory = snapshot
             .git_dir
             .as_ref()
@@ -481,32 +528,18 @@ impl Repository {
             format!("{objects}\n"),
         )
         .map_err(snapshot_error)?;
-        fs::write(directory.join("HEAD"), head).map_err(snapshot_error)?;
+        fs::write(directory.join("HEAD"), &inputs.head).map_err(snapshot_error)?;
 
         // git-config(1) --null --list resolves includes in the original repo.
         // Copy only data settings used for content and path comparisons. Never
         // copy includes, filters, hooks, monitors or repository-location keys.
         // convert.c read_convert_config reads filters from the status process's
         // config, so a preflight on the live config alone cannot prevent races.
-        let config = successful_text(self.git(&["config", "--null", "--list", "--includes"])?)?;
+        let config = &inputs.config;
         let target = directory.join("config");
         let target = target.to_str().ok_or("non-UTF-8 snapshot directory")?;
         for entry in config.split_terminator('\0') {
             let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-            if key.starts_with("filter.") && (key.ends_with(".clean") || key.ends_with(".process"))
-            {
-                return Err(
-                    "configured clean or process filters prevent a safe working-tree check".into(),
-                );
-            }
-            if key.starts_with("extensions.")
-                && key != "extensions.objectformat"
-                && key != "extensions.worktreeconfig"
-            {
-                return Err(format!(
-                    "repository extension {key} is not supported by cleanliness snapshots"
-                ));
-            }
             if matches!(
                 key,
                 "core.repositoryformatversion"
@@ -526,16 +559,14 @@ impl Repository {
             }
         }
 
-        // Copy the index and info files only after the configuration allows a check, so a check that
-        // cannot succeed never reads them.
-        for name in ["index", "info/exclude", "info/attributes"] {
-            copy_optional(self.git_path(name)?, directory.join(name))?;
-        }
-        let shared = successful_text(self.git(&["rev-parse", "--shared-index-path"])?)?;
-        if let Some(path) = shared.strip_suffix('\n').filter(|s| !s.is_empty()) {
-            let source = self.path.join(path);
-            let name = source.file_name().ok_or("invalid shared index path")?;
-            copy_with_mtime(&source, &directory.join(name)).map_err(snapshot_error)?;
+        // The configuration was accepted when the inputs were recorded, so a check that cannot
+        // succeed never reads these files.
+        //
+        // There is no size or time limit on these copies. Git reads the same files in full for any
+        // status, and a cap would be an arbitrary number that turns a large real index into a false
+        // "not checkable".
+        for file in &inputs.files {
+            copy_optional(&file.source, &directory.join(&file.name))?;
         }
         Ok(())
     }
@@ -560,6 +591,28 @@ impl Repository {
 
         Ok(())
     }
+}
+
+/// Configuration that rules out a cleanliness snapshot: clean or process filters, which the status
+/// process would run, and repository extensions the snapshot cannot reproduce.
+fn reject_unsupported_config(config: &str) -> Result<(), String> {
+    for entry in config.split_terminator('\0') {
+        let key = entry.split_once('\n').map_or(entry, |(key, _)| key);
+        if key.starts_with("filter.") && (key.ends_with(".clean") || key.ends_with(".process")) {
+            return Err(
+                "configured clean or process filters prevent a safe working-tree check".into(),
+            );
+        }
+        if key.starts_with("extensions.")
+            && key != "extensions.objectformat"
+            && key != "extensions.worktreeconfig"
+        {
+            return Err(format!(
+                "repository extension {key} is not supported by cleanliness snapshots"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn successful_text(output: Output) -> Result<String, String> {
@@ -618,31 +671,79 @@ fn copy_with_mtime(source: &Path, destination: &Path) -> std::io::Result<()> {
     output.set_modified(modified)
 }
 
-fn copy_optional(source: PathBuf, destination: PathBuf) -> Result<(), String> {
-    match copy_with_mtime(&source, &destination) {
+fn copy_optional(source: &Path, destination: &Path) -> Result<(), String> {
+    match copy_with_mtime(source, destination) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(snapshot_error(error)),
     }
 }
 
+/// Everything the status snapshot records from the live repository: the commit HEAD names, the
+/// configuration listing it filters, and the Git metadata files it copies with their stamps.
+/// Inputs that status reads live at status time (worktree files, their .gitignore and
+/// .gitattributes, the files named by core.excludesFile and core.attributesFile, and objects, which
+/// never change once written) are not recorded, so they cannot go stale.
 #[derive(PartialEq)]
-struct IndexStamp {
+struct SnapshotInputs {
+    head: String,
+    config: String,
+    files: Vec<SnapshotFile>,
+}
+
+#[derive(PartialEq)]
+struct SnapshotFile {
+    name: String,
+    source: PathBuf,
+    stamp: Option<FileStamp>,
+}
+
+impl SnapshotInputs {
+    /// Compares the inputs recorded before the snapshot with those recorded after status. A change
+    /// that is undone between the two recordings leaves equal stamps and is not detected.
+    fn unchanged_since(&self, later: &Self) -> Result<(), String> {
+        let changed = |input: &str| Err(format!("{input} changed during the working-tree check"));
+        if self.files.len() != later.files.len() {
+            return changed("repository index");
+        }
+        for (before, after) in self.files.iter().zip(&later.files) {
+            if before != after {
+                return changed(if before.name == "index" {
+                    "repository index"
+                } else if before.name.starts_with("info/") {
+                    &before.name
+                } else {
+                    "shared index"
+                });
+            }
+        }
+        if self.head != later.head {
+            return changed("HEAD");
+        }
+        if self.config != later.config {
+            return changed("configuration");
+        }
+        Ok(())
+    }
+}
+
+#[derive(PartialEq)]
+struct FileStamp {
     length: u64,
     modified: std::time::SystemTime,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
 }
 
-fn index_stamp(path: &std::path::Path) -> Result<Option<IndexStamp>, String> {
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("cannot inspect repository index: {error}")),
+        Err(error) => return Err(format!("cannot inspect Git metadata: {error}")),
     };
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    Ok(Some(IndexStamp {
+    Ok(Some(FileStamp {
         length: metadata.len(),
         modified: metadata.modified().map_err(snapshot_error)?,
         #[cfg(unix)]
@@ -658,6 +759,85 @@ fn index_stamp(path: &std::path::Path) -> Result<Option<IndexStamp>, String> {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+
+    fn fixture_git(directory: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(directory)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// A committed fixture with an untracked `notes.log` that info/exclude hides, and a second
+    /// commit that HEAD can be moved to without touching the index.
+    fn fixture() -> (tempfile::TempDir, Repository) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        fixture_git(path, &["init", "--initial-branch=main"]);
+        fixture_git(path, &["config", "user.name", "Fixture"]);
+        fixture_git(path, &["config", "user.email", "fixture@example.invalid"]);
+        fixture_git(path, &["config", "commit.gpgsign", "false"]);
+        fs::write(path.join("tracked.txt"), "first\n").unwrap();
+        fixture_git(path, &["add", "tracked.txt"]);
+        fixture_git(path, &["commit", "-m", "First"]);
+        fs::write(path.join("tracked.txt"), "second\n").unwrap();
+        fixture_git(path, &["commit", "-am", "Second"]);
+        fixture_git(path, &["tag", "second"]);
+        fixture_git(path, &["reset", "--hard", "HEAD~1"]);
+        fs::write(path.join(".git/info/exclude"), "*.log\n").unwrap();
+        fs::write(path.join(".git/info/attributes"), "*.txt -text\n").unwrap();
+        fs::write(path.join("notes.log"), "untracked\n").unwrap();
+        let repository = Repository::open(path.to_owned()).unwrap();
+        (directory, repository)
+    }
+
+    /// The snapshot rule: every input recorded from the live repository is compared again after
+    /// status, and a change to any of them makes the check not checkable. Each case changes one
+    /// input in the window between the snapshot and status.
+    #[test]
+    fn inputs_changed_between_snapshot_and_status_are_not_checkable() {
+        let (_directory, repository) = fixture();
+        let verdict = repository.clean_tree_with(|| {}).unwrap().verdict;
+        assert!(matches!(verdict, Verdict::Confirmed));
+        type Change = fn(&Path);
+        let cases: [(&str, Change); 5] = [
+            // The live rules now show notes.log, which the copied rules still hide.
+            ("info/exclude", |path| {
+                fs::write(path.join(".git/info/exclude"), "").unwrap()
+            }),
+            ("info/attributes", |path| {
+                fs::write(path.join(".git/info/attributes"), "*.txt text\n").unwrap()
+            }),
+            ("configuration", |path| {
+                fixture_git(path, &["config", "core.autocrlf", "true"])
+            }),
+            // update-ref moves HEAD without touching the index or the worktree.
+            ("HEAD", |path| {
+                fixture_git(path, &["update-ref", "HEAD", "second"])
+            }),
+            ("repository index", |path| {
+                fixture_git(path, &["update-index", "--chmod=+x", "tracked.txt"])
+            }),
+        ];
+        for (input, change) in cases {
+            let (directory, repository) = fixture();
+            let result = repository.clean_tree_with(|| change(directory.path()));
+            let error = result
+                .err()
+                .unwrap_or_else(|| panic!("{input}: change not detected"));
+            assert!(
+                error.contains(&format!("{input} changed during the working-tree check")),
+                "{input}: {error}"
+            );
+        }
+    }
 
     /// A read-only source (an index or info file with mode 0444) must still give a private copy that
     /// the snapshot can stamp, and the copy keeps the source's modification time. Root bypasses the
@@ -721,12 +901,12 @@ mod snapshot_tests {
         let source = directory.path().join("index");
         std::os::unix::fs::symlink("/dev/null", &source).unwrap();
         let destination = directory.path().join("copy");
-        let error = copy_optional(source, destination.clone()).unwrap_err();
+        let error = copy_optional(&source, &destination).unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
         assert!(!destination.exists());
         let directory_source = directory.path().join("info");
         fs::create_dir(&directory_source).unwrap();
-        let error = copy_optional(directory_source, directory.path().join("copy2")).unwrap_err();
+        let error = copy_optional(&directory_source, &directory.path().join("copy2")).unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
     }
 }

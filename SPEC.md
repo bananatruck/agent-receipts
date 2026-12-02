@@ -70,8 +70,13 @@ Configured clean or process filters, assume-unchanged or skip-worktree index fla
 Status and index visibility checks inspect a private index copy for the whole repository, even when --repo selects a subdirectory.
 The private copy lives in the temporary directory, so a temporary directory inside the checked worktree makes cleanliness not checkable instead of counting the copy as untracked files.
 Only regular files are copied into it; an index or info file replaced by a pipe or device makes cleanliness not checkable.
-Changes to the live index identity, size, or timestamps during the check make cleanliness not checkable.
-So does a HEAD that resolves to a different commit after status than when the snapshot was prepared; a HEAD moved away and back in between is not detected.
+The snapshot follows one rule: everything it records from the live repository is recorded once before the snapshot is prepared and once again after status, and any difference makes cleanliness not checkable.
+The recorded inputs are the commit HEAD resolves to, the full configuration listing with includes resolved, and the index, `info/exclude` and `info/attributes` files, each stamped by identity, size, and modification and change times before it is copied.
+A split index's shared part is recorded by its file name, which carries the hash of its contents and is pinned by the stamped index, because Git touches the shared part's times on every index read.
+Inputs that status reads live, at the same moment as the worktree, are not recorded and cannot go stale: worktree files with their `.gitignore` and `.gitattributes`, the files named by `core.excludesFile` and `core.attributesFile`, and objects, which never change once written.
+Configuration that rules out a check is rejected before any of these files is read or copied.
+A change that is undone between the two recordings leaves equal records and is not detected.
+There is no size or time limit on the copies: Git reads the same files in full for any status, and a limit would be an arbitrary number that turns a large real index into a false not checkable.
 They describe the observation time rather than a past state.
 
 `--base COMMIT` resolves a local commit and compares its tree with HEAD's tree.
