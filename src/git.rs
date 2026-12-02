@@ -557,9 +557,22 @@ fn snapshot_error(error: std::io::Error) -> String {
 /// The copy is a new private file written through one handle that then sets the time. It does not
 /// take the source's permissions as `fs::copy` would, because reopening a copy of a read-only
 /// index or info file for writing fails for an unprivileged user.
+///
+/// Only regular files are copied. Git reads the live index and info files itself, but a pipe or
+/// device in their place could block the copy or feed it without end, so the source's type is
+/// checked before it is opened (a pipe blocks on open) and again on the opened handle.
 fn copy_with_mtime(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let not_regular =
+        || std::io::Error::other(format!("{} is not a regular file", source.display()));
+    if !fs::metadata(source)?.is_file() {
+        return Err(not_regular());
+    }
     let mut input = fs::File::open(source)?;
-    let modified = input.metadata()?.modified()?;
+    let metadata = input.metadata()?;
+    if !metadata.is_file() {
+        return Err(not_regular());
+    }
+    let modified = metadata.modified()?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -642,5 +655,23 @@ mod snapshot_tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    /// Git metadata that is not a regular file, such as an index linked to a device, is refused
+    /// instead of copied: a device or pipe can block the copy or feed it without end.
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_sources_are_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("index");
+        std::os::unix::fs::symlink("/dev/null", &source).unwrap();
+        let destination = directory.path().join("copy");
+        let error = copy_optional(source, destination.clone()).unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
+        assert!(!destination.exists());
+        let directory_source = directory.path().join("info");
+        fs::create_dir(&directory_source).unwrap();
+        let error = copy_optional(directory_source, directory.path().join("copy2")).unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
     }
 }
