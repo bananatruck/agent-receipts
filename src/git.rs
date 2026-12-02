@@ -395,7 +395,7 @@ impl Repository {
             let snapshot = fs::canonicalize(directory.path()).map_err(snapshot_error)?;
             if snapshot.starts_with(&toplevel) {
                 return Err(
-                    "the temporary directory is inside the working tree; set TMPDIR outside it"
+                    "the temporary directory is inside the working tree; point TMPDIR (TMP or TEMP on Windows) outside it"
                         .into(),
                 );
             }

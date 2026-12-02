@@ -2779,10 +2779,16 @@ fn a_temporary_directory_inside_the_worktree_is_not_counted_as_a_change() {
     repository.commit();
     let temporary = repository.path().join("scratch");
     fs::create_dir(&temporary).unwrap();
+    // std::env::temp_dir reads TMPDIR on Unix and TMP or TEMP on Windows.
+    let temporary = temporary.to_str().unwrap();
     let output = repository.check_with(
         "Tree is clean\n",
         &[],
-        &[("TMPDIR", temporary.to_str().unwrap())],
+        &[
+            ("TMPDIR", temporary),
+            ("TMP", temporary),
+            ("TEMP", temporary),
+        ],
     );
     assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
     assert_verdict(&output, 1, "working tree clean", "not checkable");
