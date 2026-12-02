@@ -2798,3 +2798,51 @@ fn a_temporary_directory_inside_the_worktree_is_not_counted_as_a_change() {
         stdout(&output)
     );
 }
+
+/// A pipe in place of the live index must make cleanliness not checkable without any read of the
+/// index waiting for a writer, including the lookup of a split index's shared part. The binary runs
+/// with a time limit so that a regression fails the test instead of hanging it.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_index_is_refused_without_blocking() {
+    use std::time::{Duration, Instant};
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    let index = repository.path().join(".git/index");
+    fs::remove_file(&index).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&index)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut process = Command::new(env!("CARGO_BIN_EXE_agent-receipts"))
+        .arg("--repo")
+        .arg(repository.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Tree is clean\n")
+        .unwrap();
+    let started = Instant::now();
+    while process.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(20) {
+            process.kill().unwrap();
+            // Unblock any reader still waiting on the pipe so the fixture can be removed.
+            let _ = fs::OpenOptions::new().write(true).open(&index);
+            panic!("the check blocked on a pipe in place of the index");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = process.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_verdict(&output, 1, "working tree clean", "not checkable");
+}

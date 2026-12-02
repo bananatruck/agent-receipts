@@ -410,6 +410,9 @@ impl Repository {
             git_dir: Some(directory.path().to_owned()),
         };
         self.prepare_status_snapshot(&snapshot, &inputs)?;
+        // Hidden entries and submodules are found in the private copy, after it is made, because
+        // that copy is the index status reads: checking the live index first would let a flag set
+        // between the check and the copy go unseen.
         snapshot.check_index_visibility()?;
 
         before_status();
@@ -476,27 +479,6 @@ impl Repository {
                 name: name.to_owned(),
                 source,
                 stamp,
-            });
-        }
-        // A split index names its shared part inside the index, which is stamped above.
-        let shared = successful_text(self.git(&["rev-parse", "--shared-index-path"])?)?;
-        if let Some(path) = shared.strip_suffix('\n').filter(|s| !s.is_empty()) {
-            let source = self.path.join(path);
-            let name = source
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or("invalid shared index path")?
-                .to_owned();
-            // read-cache.c freshen_shared_index touches the shared index on every index read, so its
-            // times change under any reader. Its name carries the hash of its contents, so like an
-            // object it is recorded by name, which the stamped index pins.
-            if file_stamp(&source)?.is_none() {
-                return Err(format!("shared index {} is missing", source.display()));
-            }
-            files.push(SnapshotFile {
-                name,
-                source,
-                stamp: None,
             });
         }
         Ok(SnapshotInputs {
@@ -568,6 +550,27 @@ impl Repository {
         for file in &inputs.files {
             copy_optional(&file.source, &directory.join(&file.name))?;
         }
+        // A split index names its shared part by the hash of that part's contents, so the stamped
+        // index pins it. The name is read from the private copy: Git would open the live index by
+        // path, where a pipe would block it.
+        let index = match fs::read(directory.join("index")) {
+            Ok(index) => Some(index),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(snapshot_error(error)),
+        };
+        let sha256 = inputs.config.split_terminator('\0').any(|entry| {
+            entry.split_once('\n').is_some_and(|(key, value)| {
+                key == "extensions.objectformat" && value.eq_ignore_ascii_case("sha256")
+            })
+        });
+        if let Some(name) = index
+            .map(|index| shared_index_name(&index, if sha256 { 32 } else { 20 }))
+            .transpose()?
+            .flatten()
+        {
+            copy_with_mtime(&self.git_path(&name)?, &directory.join(&name))
+                .map_err(snapshot_error)?;
+        }
         Ok(())
     }
 
@@ -591,6 +594,78 @@ impl Repository {
 
         Ok(())
     }
+}
+
+/// The file name of the shared index that a split index links to, read from the index's `link`
+/// extension, or `None` for an index that is not split. The layout follows gitformat-index(5) for
+/// versions 2 to 4: a header, the entries, then extensions up to the trailing checksum.
+fn shared_index_name(index: &[u8], hash_len: usize) -> Result<Option<String>, String> {
+    let invalid = || "cannot snapshot Git evidence: unreadable index file".to_owned();
+    let number = |at: usize, width: usize| -> Result<usize, String> {
+        let bytes = index.get(at..at + width).ok_or_else(invalid)?;
+        Ok(bytes
+            .iter()
+            .fold(0, |value, &byte| (value << 8) | usize::from(byte)))
+    };
+    let name_end = |from: usize| -> Result<usize, String> {
+        let rest = index.get(from..).ok_or_else(invalid)?;
+        let length = rest
+            .iter()
+            .position(|&byte| byte == 0)
+            .ok_or_else(invalid)?;
+        Ok(from + length)
+    };
+    if index.get(..4) != Some(b"DIRC".as_slice()) {
+        return Err(invalid());
+    }
+    let version = number(4, 4)?;
+    if !(2..=4).contains(&version) {
+        return Err(format!(
+            "index version {version} is not supported by cleanliness snapshots"
+        ));
+    }
+    let mut at = 12;
+    for _ in 0..number(8, 4)? {
+        // Times, device, inode, mode, owner, group and size take 40 bytes before the object id.
+        let flags_at = at + 40 + hash_len;
+        let mut name_at = flags_at + 2;
+        if number(flags_at, 2)? & 0x4000 != 0 {
+            if version < 3 {
+                return Err(invalid());
+            }
+            name_at += 2;
+        }
+        at = if version == 4 {
+            // A varint count of bytes to drop from the previous path, then the rest of the path.
+            while index.get(name_at).ok_or_else(invalid)? & 0x80 != 0 {
+                name_at += 1;
+            }
+            name_end(name_at + 1)? + 1
+        } else {
+            // The path is padded with 1 to 8 NUL bytes to a multiple of eight bytes.
+            at + ((name_end(name_at)? - at + 8) & !7)
+        };
+    }
+    let end = index.len().checked_sub(hash_len).ok_or_else(invalid)?;
+    while at < end {
+        let size = number(at + 4, 4)?;
+        let data_end = (at + 8).checked_add(size).ok_or_else(invalid)?;
+        let data = index.get(at + 8..data_end).ok_or_else(invalid)?;
+        if &index[at..at + 4] == b"link" {
+            let id = data.get(..hash_len).ok_or_else(invalid)?;
+            // read-cache.c: a null base id means the index has no shared part.
+            if id.iter().all(|&byte| byte == 0) {
+                return Ok(None);
+            }
+            let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+            return Ok(Some(format!("sharedindex.{hex}")));
+        }
+        at = data_end;
+    }
+    if at != end {
+        return Err(invalid());
+    }
+    Ok(None)
 }
 
 /// Configuration that rules out a cleanliness snapshot: clean or process filters, which the status
@@ -710,10 +785,8 @@ impl SnapshotInputs {
             if before != after {
                 return changed(if before.name == "index" {
                     "repository index"
-                } else if before.name.starts_with("info/") {
-                    &before.name
                 } else {
-                    "shared index"
+                    &before.name
                 });
             }
         }
@@ -796,6 +869,67 @@ mod snapshot_tests {
         fs::write(path.join("notes.log"), "untracked\n").unwrap();
         let repository = Repository::open(path.to_owned()).unwrap();
         (directory, repository)
+    }
+
+    /// The shared index name read from the index file matches the one Git reports, for every index
+    /// version and both object formats, and an index that is not split names none.
+    #[test]
+    fn shared_index_names_match_git_for_every_index_version() {
+        for (format, hash_len) in [("sha1", 20), ("sha256", 32)] {
+            for version in ["2", "3", "4"] {
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path();
+                fixture_git(path, &["init", &format!("--object-format={format}")]);
+                fs::write(path.join("a.txt"), "a\n").unwrap();
+                fs::create_dir(path.join("dir")).unwrap();
+                fs::write(path.join("dir/b.txt"), "b\n").unwrap();
+                fixture_git(path, &["add", "a.txt", "dir/b.txt"]);
+                // Intent-to-add entries carry the extended flags that version 3 exists for; Git
+                // writes at least version 3 for them, so version 2 goes without.
+                if version != "2" {
+                    fs::write(path.join("dir/c.txt"), "c\n").unwrap();
+                    fixture_git(path, &["add", "--intent-to-add", "dir/c.txt"]);
+                }
+                fixture_git(path, &["update-index", "--index-version", version]);
+                let index = || fs::read(path.join(".git/index")).unwrap();
+                assert_eq!(index()[7].to_string(), version, "{format} index version");
+                assert_eq!(
+                    shared_index_name(&index(), hash_len),
+                    Ok(None),
+                    "{format} v{version}"
+                );
+
+                fixture_git(path, &["update-index", "--split-index"]);
+                fs::write(path.join("a.txt"), "changed\n").unwrap();
+                fixture_git(path, &["add", "a.txt"]);
+                let output = Command::new("git")
+                    .arg("-C")
+                    .arg(path)
+                    .args(["rev-parse", "--shared-index-path"])
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .output()
+                    .unwrap();
+                let reported = String::from_utf8(output.stdout).unwrap();
+                let reported = Path::new(reported.trim())
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap();
+                assert!(reported.starts_with("sharedindex."), "{format} v{version}");
+                assert_eq!(
+                    shared_index_name(&index(), hash_len),
+                    Ok(Some(reported.to_owned())),
+                    "{format} v{version}"
+                );
+                let mut truncated = index();
+                truncated.truncate(truncated.len() - hash_len - 3);
+                assert!(
+                    shared_index_name(&truncated, hash_len).is_err(),
+                    "{format} v{version}"
+                );
+            }
+        }
     }
 
     /// The snapshot rule: every input recorded from the live repository is compared again after
