@@ -1,12 +1,12 @@
 # Demo script
 
 The video is silent, with burned-in captions, and runs 2 minutes 27 seconds, below the three-minute limit.
-Every command and its output were captured from a real run at the recorded commit and rendered without editing; only tab expansion, line wrapping, verdict colours and one row highlight were added.
+Every command and its output were captured from a real run at the recorded commit and rendered without editing; only tab expansion, line wrapping, verdict colours and a highlight on the two test-count rows were added.
 All reports shown are synthetic and labelled as such.
 The test binaries were compiled before the capture, so compilation time is outside the video.
 The video link is VIDEO_URL_PENDING.
 
-| Time | Screen | Caption |
+| Time | Screen | Caption in short |
 | --- | --- | --- |
 | 0:00 to 0:11 | Title card | A receipt check compares what a coding agent's final report says it did with what the repository and the test log actually show. |
 | 0:11 to 0:22 | `cat examples/synthetic-history-report.md` | The synthetic report, written like an agent's final message, makes claims about this repository's real history. |
