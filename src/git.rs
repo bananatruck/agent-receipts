@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 
 use crate::report::{Claim, DiffClaim, PathAction};
 
+#[derive(Clone)]
 pub enum Verdict {
     Confirmed,
     Contradicted,
@@ -21,6 +22,7 @@ impl Verdict {
     }
 }
 
+#[derive(Clone)]
 pub struct Finding {
     pub verdict: Verdict,
     pub evidence: String,
@@ -34,6 +36,8 @@ struct Change {
 pub struct Repository {
     path: PathBuf,
     git_dir: Option<PathBuf>,
+    /// Every cleanliness statement in one run is checked against this one observation.
+    clean_tree: std::cell::OnceCell<Result<Finding, String>>,
 }
 
 impl Repository {
@@ -41,6 +45,7 @@ impl Repository {
         let mut repository = Self {
             path,
             git_dir: None,
+            clean_tree: std::cell::OnceCell::new(),
         };
         let output = repository.git(&["rev-parse", "--is-inside-work-tree"])?;
         if !output.status.success() || output.stdout != b"true\n" {
@@ -102,7 +107,10 @@ impl Repository {
         let result = match claim {
             Claim::Commit(hash) => self.commit(hash),
             Claim::File(path) => self.file(path),
-            Claim::CleanTree => self.clean_tree(),
+            Claim::CleanTree => self
+                .clean_tree
+                .get_or_init(|| self.clean_tree_with(|| {}))
+                .clone(),
             Claim::Diff(_) => Err("no base commit evidence".into()),
             Claim::Pushed { .. } => Err("no tracking ref evidence".into()),
             Claim::Tests { .. } => Err("no supplied log".into()),
@@ -380,10 +388,6 @@ impl Repository {
         }
     }
 
-    fn clean_tree(&self) -> Result<Finding, String> {
-        self.clean_tree_with(|| {})
-    }
-
     /// The cleanliness check, with `before_status` run after the snapshot is prepared and just
     /// before status reads the worktree, so tests can change the repository in that window.
     fn clean_tree_with(&self, before_status: impl FnOnce()) -> Result<Finding, String> {
@@ -408,6 +412,7 @@ impl Repository {
         let snapshot = Self {
             path: self.path.clone(),
             git_dir: Some(directory.path().to_owned()),
+            clean_tree: std::cell::OnceCell::new(),
         };
         self.prepare_status_snapshot(&snapshot, &inputs)?;
         // Hidden entries and submodules are found in the private copy, after it is made, because
@@ -553,8 +558,11 @@ impl Repository {
         // A split index names its shared part by the hash of that part's contents, so the stamped
         // index pins it. The name is read from the private copy: Git would open the live index by
         // path, where a pipe would block it.
-        let index = match fs::read(directory.join("index")) {
-            Ok(index) => Some(index),
+        let index = match fs::File::open(directory.join("index")) {
+            Ok(file) => {
+                let length = file.metadata().map_err(snapshot_error)?.len();
+                Some((std::io::BufReader::new(file), length))
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(snapshot_error(error)),
         };
@@ -564,7 +572,7 @@ impl Repository {
             })
         });
         if let Some(name) = index
-            .map(|index| shared_index_name(&index, if sha256 { 32 } else { 20 }))
+            .map(|(index, length)| shared_index_name(index, length, if sha256 { 32 } else { 20 }))
             .transpose()?
             .flatten()
         {
@@ -599,60 +607,76 @@ impl Repository {
 /// The file name of the shared index that a split index links to, read from the index's `link`
 /// extension, or `None` for an index that is not split. The layout follows gitformat-index(5) for
 /// versions 2 to 4: a header, the entries, then extensions up to the trailing checksum.
-fn shared_index_name(index: &[u8], hash_len: usize) -> Result<Option<String>, String> {
+fn shared_index_name(
+    index: impl std::io::BufRead,
+    length: u64,
+    hash_len: usize,
+) -> Result<Option<String>, String> {
+    use std::io::{BufRead, Read};
+    // The file is streamed, never held whole: only one path and the link id are buffered.
     let invalid = || "cannot snapshot Git evidence: unreadable index file".to_owned();
-    let number = |at: usize, width: usize| -> Result<usize, String> {
-        let bytes = index.get(at..at + width).ok_or_else(invalid)?;
-        Ok(bytes
+    let end = length.checked_sub(hash_len as u64).ok_or_else(invalid)?;
+    let mut index = index.take(end);
+    fn read(index: &mut impl Read, count: usize) -> Result<Vec<u8>, String> {
+        let mut buffer = vec![0; count];
+        index
+            .read_exact(&mut buffer)
+            .map_err(|_| "cannot snapshot Git evidence: unreadable index file".to_owned())?;
+        Ok(buffer)
+    }
+    let number = |bytes: &[u8]| {
+        bytes
             .iter()
-            .fold(0, |value, &byte| (value << 8) | usize::from(byte)))
+            .fold(0, |value, &byte| (value << 8) | u64::from(byte))
     };
-    let name_end = |from: usize| -> Result<usize, String> {
-        let rest = index.get(from..).ok_or_else(invalid)?;
-        let length = rest
-            .iter()
-            .position(|&byte| byte == 0)
-            .ok_or_else(invalid)?;
-        Ok(from + length)
-    };
-    if index.get(..4) != Some(b"DIRC".as_slice()) {
+    let header = read(&mut index, 12)?;
+    if &header[..4] != b"DIRC" {
         return Err(invalid());
     }
-    let version = number(4, 4)?;
+    let version = number(&header[4..8]);
     if !(2..=4).contains(&version) {
         return Err(format!(
             "index version {version} is not supported by cleanliness snapshots"
         ));
     }
-    let mut at = 12;
-    for _ in 0..number(8, 4)? {
+    let mut path = Vec::new();
+    for _ in 0..number(&header[8..12]) {
         // Times, device, inode, mode, owner, group and size take 40 bytes before the object id.
-        let flags_at = at + 40 + hash_len;
-        let mut name_at = flags_at + 2;
-        if number(flags_at, 2)? & 0x4000 != 0 {
+        let mut fixed = 40 + hash_len + 2;
+        let flags = number(&read(&mut index, fixed)?[fixed - 2..]);
+        if flags & 0x4000 != 0 {
             if version < 3 {
                 return Err(invalid());
             }
-            name_at += 2;
+            read(&mut index, 2)?;
+            fixed += 2;
         }
-        at = if version == 4 {
+        if version == 4 {
             // A varint count of bytes to drop from the previous path, then the rest of the path.
-            while index.get(name_at).ok_or_else(invalid)? & 0x80 != 0 {
-                name_at += 1;
-            }
-            name_end(name_at + 1)? + 1
-        } else {
+            while read(&mut index, 1)?[0] & 0x80 != 0 {}
+        }
+        path.clear();
+        let name_len = index.read_until(0, &mut path).map_err(|_| invalid())?;
+        if path.last() != Some(&0) {
+            return Err(invalid());
+        }
+        if version != 4 {
             // The path is padded with 1 to 8 NUL bytes to a multiple of eight bytes.
-            at + ((name_end(name_at)? - at + 8) & !7)
-        };
+            let entry = (fixed + name_len - 1 + 8) & !7;
+            read(&mut index, entry - fixed - name_len)?;
+        }
     }
-    let end = index.len().checked_sub(hash_len).ok_or_else(invalid)?;
-    while at < end {
-        let size = number(at + 4, 4)?;
-        let data_end = (at + 8).checked_add(size).ok_or_else(invalid)?;
-        let data = index.get(at + 8..data_end).ok_or_else(invalid)?;
-        if &index[at..at + 4] == b"link" {
-            let id = data.get(..hash_len).ok_or_else(invalid)?;
+    while index.limit() > 0 {
+        let header = read(&mut index, 8)?;
+        let size = number(&header[4..]);
+        if size > index.limit() {
+            return Err(invalid());
+        }
+        if &header[..4] == b"link" {
+            if size < hash_len as u64 {
+                return Err(invalid());
+            }
+            let id = read(&mut index, hash_len)?;
             // read-cache.c: a null base id means the index has no shared part.
             if id.iter().all(|&byte| byte == 0) {
                 return Ok(None);
@@ -660,10 +684,11 @@ fn shared_index_name(index: &[u8], hash_len: usize) -> Result<Option<String>, St
             let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
             return Ok(Some(format!("sharedindex.{hex}")));
         }
-        at = data_end;
-    }
-    if at != end {
-        return Err(invalid());
+        let skipped = std::io::copy(&mut (&mut index).take(size), &mut std::io::sink())
+            .map_err(|_| invalid())?;
+        if skipped != size {
+            return Err(invalid());
+        }
     }
     Ok(None)
 }
@@ -894,7 +919,7 @@ mod snapshot_tests {
                 let index = || fs::read(path.join(".git/index")).unwrap();
                 assert_eq!(index()[7].to_string(), version, "{format} index version");
                 assert_eq!(
-                    shared_index_name(&index(), hash_len),
+                    shared_index_name(&index()[..], index().len() as u64, hash_len),
                     Ok(None),
                     "{format} v{version}"
                 );
@@ -918,14 +943,14 @@ mod snapshot_tests {
                     .unwrap();
                 assert!(reported.starts_with("sharedindex."), "{format} v{version}");
                 assert_eq!(
-                    shared_index_name(&index(), hash_len),
+                    shared_index_name(&index()[..], index().len() as u64, hash_len),
                     Ok(Some(reported.to_owned())),
                     "{format} v{version}"
                 );
                 let mut truncated = index();
                 truncated.truncate(truncated.len() - hash_len - 3);
                 assert!(
-                    shared_index_name(&truncated, hash_len).is_err(),
+                    shared_index_name(&truncated[..], truncated.len() as u64, hash_len).is_err(),
                     "{format} v{version}"
                 );
             }

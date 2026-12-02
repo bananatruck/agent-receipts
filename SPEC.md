@@ -78,6 +78,7 @@ Inputs that status reads live, at the same moment as the worktree, are not recor
 Configuration that rules out a check is rejected before any of these files is read or copied.
 Hidden index entries and submodules are found in the private copy, because that copy is the index status reads.
 A change that is undone between the two recordings leaves equal records and is not detected.
+Every cleanliness statement in one run is checked against one such observation, so the snapshot is made once per run, and the split-index link is read by streaming the private index rather than loading it whole.
 There is no size or time limit on the copies: Git reads the same files in full for any status, and a limit would be an arbitrary number that turns a large real index into a false not checkable.
 They describe the observation time rather than a past state.
 

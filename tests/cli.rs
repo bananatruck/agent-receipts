@@ -2851,3 +2851,28 @@ fn a_pipe_in_place_of_the_index_is_refused_without_blocking() {
     assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
     assert_verdict(&output, 1, "working tree clean", "not checkable");
 }
+
+/// Every cleanliness statement in one report is checked against one observation, so the snapshot
+/// is made and status runs once per run, not once per statement.
+#[test]
+fn cleanliness_is_observed_once_per_run() {
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    let trace = tempfile::NamedTempFile::new().unwrap();
+    let output = repository.check_with(
+        "Tree is clean\nThe tree is clean.\nTree is clean\n",
+        &[],
+        &[("GIT_TRACE", trace.path().to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    for line in 1..=3 {
+        assert_verdict(&output, line, "working tree clean", "confirmed");
+    }
+    let trace = fs::read_to_string(trace.path()).unwrap();
+    let statuses = trace
+        .lines()
+        .filter(|line| line.contains("built-in: git status "))
+        .count();
+    assert_eq!(statuses, 1, "{trace}");
+}
