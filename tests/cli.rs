@@ -2876,3 +2876,46 @@ fn cleanliness_is_observed_once_per_run() {
         .count();
     assert_eq!(statuses, 1, "{trace}");
 }
+
+/// Counts `#[test]` functions in the crate's own sources, the same tests a full
+/// `cargo test --all-targets` run reports.
+fn count_test_functions(directory: &Path) -> usize {
+    let mut count = 0;
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            count += count_test_functions(&path);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            count += fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .filter(|line| line.trim() == "#[test]")
+                .count();
+        }
+    }
+    count
+}
+
+/// The demo checks the synthetic history report against a fresh full test run, and needs one
+/// count that matches that run and one that does not. Adding a test changes the real total, so
+/// this fails until the example report is updated with it.
+#[test]
+fn synthetic_history_report_has_one_matching_and_one_mismatching_test_count() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let total = count_test_functions(&root.join("src")) + count_test_functions(&root.join("tests"));
+    let report = fs::read_to_string(root.join("examples/synthetic-history-report.md")).unwrap();
+    let counts: Vec<usize> = report
+        .lines()
+        .filter_map(|line| line.strip_prefix("Ran `cargo test --locked --all-targets`, "))
+        .map(|rest| rest.strip_suffix(" passed").unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(counts.len(), 2, "{report}");
+    assert_eq!(
+        counts[0], total,
+        "first count must match the {total} tests in the suite"
+    );
+    assert_ne!(
+        counts[1], total,
+        "second count must not match the {total} tests in the suite"
+    );
+}

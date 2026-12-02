@@ -19,4 +19,5 @@ The report heading stays visible as not checkable; only blank lines and recogniz
 Prepare the release binary and capture the test log before recording so compilation time is outside the video.
 The history report contains intentional contradictions, so exit 1 is expected.
 If test counts change, update the synthetic report to match the captured run and keep one intentionally mismatched count.
+The test `synthetic_history_report_has_one_matching_and_one_mismatching_test_count` fails until the report is updated, so a new test cannot silently break this scene.
 No recording or upload has been completed by this script.
