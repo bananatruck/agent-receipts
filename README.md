@@ -4,6 +4,8 @@ Check a coding report against local Git evidence and supplied command logs.
 Each statement gets confirmed, contradicted, or not checkable, with the evidence shown.
 The executable runs offline and never executes report text.
 
+Demo video, silent with captions, 2 minutes 27 seconds: https://youtu.be/lc0CDytIBw4
+
 ## Run a check
 
 Install stable Rust and Git, then build the executable.
