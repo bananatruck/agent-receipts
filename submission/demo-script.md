@@ -5,6 +5,7 @@ Every command and its output were captured from a real run at the recorded commi
 All reports shown are synthetic and labelled as such.
 The test binaries were compiled before the capture, so compilation time is outside the video.
 The video link is https://youtu.be/lc0CDytIBw4.
+The video was recorded with the 95-test suite, before commit `0aa286a` added a test; the synthetic history report now states 96 and 97, so a re-run today shows those counts in the scenes at 0:22 and 0:57.
 
 | Time | Screen | Caption in short |
 | --- | --- | --- |

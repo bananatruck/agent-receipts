@@ -105,6 +105,7 @@ The tools used on this repository, and what each did:
 
 ## Before submission
 
-The author must confirm student and age eligibility, register, upload the video, replace `https://youtu.be/lc0CDytIBw4` with its link, and submit.
+The video is uploaded and linked above.
+The author must confirm student and age eligibility, register, and submit.
 The intended track is AI, Agentic Systems, Cybersecurity, and Dev Tools.
 No video upload, registration, or submission is claimed here.
