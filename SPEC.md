@@ -231,4 +231,4 @@ The README records a synthetic report checked against this repository's real his
 The [video script](submission/demo-script.md) fits within three minutes.
 The [submission draft](submission/DEVPOST.md) describes the build and remaining author actions honestly.
 The submission draft lists the AI tools used, as the event rules require.
-Eligibility confirmation, registration, the video upload, and final submission remain the author's responsibility.
+The video is uploaded; eligibility confirmation, registration, and final submission remain the author's responsibility.
