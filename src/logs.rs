@@ -355,6 +355,17 @@ mod pytest_tests {
             None
         );
         assert_eq!(pytest_summary("7 passed, 1 mystery in 0.10s\n"), None);
+        assert_eq!(
+            pytest_summary("2 failed, 1 passed, 2 subtests passed in 0.16s\n"),
+            Some(Counts {
+                passed: 1,
+                failed: 2
+            })
+        );
+        assert_eq!(
+            pytest_summary("1 passed, 1 subtests failed in 0.10s\n"),
+            None
+        );
     }
 }
 fn pytest_summary(text: &str) -> Option<Counts> {
@@ -389,6 +400,10 @@ fn pytest_summary(text: &str) -> Option<Counts> {
             "xpassed",
             "warning",
             "warnings",
+            // pytest 9.2 src/_pytest/subtests.py: passing subtests have their own category in
+            // quiet or verbose mode. They are not top-level tests, so they are not in the passed
+            // count; a failed subtest is reported under failed, with its parent test.
+            "subtests passed",
         ],
         ", ",
     )

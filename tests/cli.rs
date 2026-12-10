@@ -2040,6 +2040,50 @@ fn real_pytest_runs_contradict_interrupted_sessions() {
     }
 }
 
+#[test]
+fn real_pytest_summaries_with_subtests_are_checkable() {
+    // Captured from pytest 9.2.0 like the interrupted sessions. Its built-in
+    // subtests add a `subtests passed` category in quiet or verbose mode; a
+    // failed subtest is counted under `failed`, along with its parent test.
+    let repository = Repository::new();
+    let fixtures = Path::new("tests/fixtures/pytest-9.2.0");
+    for (fixture, command, counts, verdict) in [
+        (
+            "subtests-quiet",
+            "pytest -p no:cacheprovider -q test_subtests.py",
+            "2 passed",
+            "confirmed",
+        ),
+        (
+            "subtests-quiet",
+            "pytest -p no:cacheprovider -q test_subtests.py",
+            "4 passed",
+            "contradicted",
+        ),
+        (
+            "subtest-failure-quiet",
+            "pytest -p no:cacheprovider -q test_subtest_failure.py",
+            "1 passed, 2 failed",
+            "confirmed",
+        ),
+        (
+            "subtest-failure-quiet",
+            "pytest -p no:cacheprovider -q test_subtest_failure.py",
+            "1 passed",
+            "contradicted",
+        ),
+    ] {
+        let log = fixtures.join(format!("{fixture}.log"));
+        let mapping = format!("{command}={}", log.display());
+        let output = repository.check_with(
+            &format!("Ran `{command}`, {counts}\n"),
+            &["--log", &mapping],
+            &[],
+        );
+        assert_verdict(&output, 1, "test counts in supplied log", verdict);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn missing_promisor_blobs_never_start_a_transport() {

@@ -134,6 +134,7 @@ Malformed or whitespace-altered announcement-shaped lines are ambiguous and make
 Ordinary stdout such as `Running initialization` or `Running query (cached)` does not start a suite.
 The pytest parser accepts exactly one final count list followed by `in <seconds>s`, optionally surrounded by equals signs or followed by a duration annotation.
 It recognizes passed, failed, errors, skipped, deselected, expected-failure, unexpected-pass, and warning categories using their standard summary tokens.
+It also accepts pytest 9's `subtests passed` category, which counts subtests rather than tests and is not added to the passed count; a failed subtest is already counted as failed, with its parent test.
 Errors contribute to the failure count.
 The JavaScript parser accepts one `Tests` line with pipe-separated categories and a parenthesized total, or one `Tests:` line with comma-separated categories and a final total.
 It recognizes passed, failed, skipped, and todo categories and checks their sum against the total.
