@@ -864,6 +864,65 @@ fn bare_push_checks_head_and_explicit_hashes_require_commit_objects() {
     assert_verdict(&output, 3, "local tracking ref ancestry", "confirmed");
 }
 
+/// Pushed-state checks must not confirm from evidence that cannot show ancestry: a local branch
+/// passed as the tracking ref would make every `Pushed` trivially true, and a shallow clone hides
+/// the history that could still contain a commit, so absence cannot be confirmed there.
+#[test]
+fn pushed_state_needs_a_tracking_ref_and_full_history_for_absence() {
+    let repository = Repository::new();
+    repository.write("a.txt", "first\n");
+    repository.commit();
+    for remote in ["refs/heads/main", "main", "origin/main"] {
+        let output = repository.check_with("Pushed\n", &["--remote-ref", remote], &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{remote}: {}",
+            stdout(&output)
+        );
+        assert_verdict(&output, 1, "local tracking ref ancestry", "not checkable");
+        assert!(
+            stdout(&output).contains("full local refs/remotes/ ref"),
+            "{remote}"
+        );
+    }
+
+    let upstream = Repository::new();
+    upstream.write("a.txt", "first\n");
+    upstream.commit();
+    upstream.write("a.txt", "second\n");
+    let tip = upstream.commit();
+    let shallow = Repository::new();
+    let source = format!("file://{}", upstream.path().display());
+    shallow.git(&[
+        "fetch",
+        "--quiet",
+        "--depth=1",
+        &source,
+        "main:refs/remotes/origin/main",
+    ]);
+    shallow.git(&["reset", "--quiet", "--hard", "refs/remotes/origin/main"]);
+    shallow.write("a.txt", "local\n");
+    shallow.commit();
+    let args = ["--remote-ref", "refs/remotes/origin/main"];
+    let output = shallow.check_with(
+        &format!("Pushed {tip}\nNot pushed\nDid not push\nPushed\n"),
+        &args,
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_verdict(&output, 1, "local tracking ref ancestry", "confirmed");
+    for line in 2..=4 {
+        assert_verdict(
+            &output,
+            line,
+            "local tracking ref ancestry",
+            "not checkable",
+        );
+    }
+    assert!(stdout(&output).contains("shallow history"));
+}
+
 #[test]
 fn logs_require_anchored_records_complete_suites_and_no_runner_errors() {
     let repository = Repository::new();
