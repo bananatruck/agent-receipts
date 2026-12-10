@@ -213,6 +213,7 @@ Git subprocesses define repository facts without adding a Git library.
 Arguments are passed without a shell, optional index locks and filesystem monitor hooks are disabled, and lazy object fetching is disabled.
 An empty Git protocol allowlist denies all transports, including direct promisor fetches.
 Replacement objects, global and system configuration, and inherited configuration overrides are disabled.
+So are the personal ignore and attributes files that Git reads from `$XDG_CONFIG_HOME/git` or `~/.config/git` without any configuration naming them.
 Status uses a private Git directory with resolved content and path comparison settings, copied index and metadata, and no filter definitions or configuration includes.
 Configured clean or process filters and submodules make cleanliness not checkable.
 Later live configuration changes cannot introduce filters into the status subprocess.

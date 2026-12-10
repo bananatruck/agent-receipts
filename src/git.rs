@@ -88,6 +88,10 @@ impl Repository {
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            // Git reads $XDG_CONFIG_HOME/git/ignore and git/attributes, or the same files under
+            // ~/.config, without any configuration naming them. /dev/null/git/... cannot exist and
+            // ENOTDIR is not reported, so personal rules are excluded like global configuration.
+            .env("XDG_CONFIG_HOME", "/dev/null")
             .env("GIT_CONFIG_COUNT", "0")
             .env_remove("GIT_CONFIG_PARAMETERS")
             .env_remove("GIT_CONFIG")

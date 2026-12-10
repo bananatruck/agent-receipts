@@ -1125,6 +1125,43 @@ fn clean_filter_preflight_ignores_inherited_config_file() {
     assert!(stdout(&output).contains("configured clean or process filters"));
 }
 
+/// Git reads a personal ignore file from `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore`,
+/// even when no configuration names it. Global configuration is excluded, so the same rules named
+/// by a global `core.excludesFile` are already dropped; the default location must not hide an
+/// untracked file either, or the verdict would depend on the reviewer's own environment.
+#[test]
+fn personal_ignore_files_cannot_hide_untracked_files() {
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    repository.write("leftover.tmp", "untracked\n");
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".config/git")).unwrap();
+    fs::write(home.path().join(".config/git/ignore"), "*.tmp\n").unwrap();
+    let xdg = home.path().join(".config");
+    let home_path = home.path().to_str().unwrap();
+    for environment in [
+        [
+            ("XDG_CONFIG_HOME", xdg.to_str().unwrap()),
+            ("HOME", home_path),
+        ],
+        [("XDG_CONFIG_HOME", ""), ("HOME", home_path)],
+    ] {
+        let output = repository.check_with("Tree is clean\n", &[], &environment);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{environment:?}: {}",
+            stdout(&output)
+        );
+        assert_verdict(&output, 1, "working tree clean", "contradicted");
+        assert!(
+            stdout(&output).contains("?? leftover.tmp"),
+            "{environment:?}"
+        );
+    }
+}
+
 #[test]
 fn terminal_output_escapes_direction_and_format_controls() {
     let repository = Repository::new();

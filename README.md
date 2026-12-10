@@ -213,6 +213,7 @@ The program trusts the installed Git executable, its configuration parser, and t
 It reads repository configuration but disables replacement objects, filesystem monitor hooks, external diff drivers, text conversion, and lazy fetching.
 An empty Git protocol allowlist also blocks direct promisor fetches.
 Global and system Git configuration and inherited configuration overrides are excluded.
+So are the personal ignore and attributes files that Git reads from `$XDG_CONFIG_HOME/git` or `~/.config/git` without any configuration naming them.
 Status uses a private Git directory with resolved comparison settings and no filter definitions or configuration includes.
 Filters configured before the snapshot and submodule worktrees make cleanliness not checkable.
 Later changes to the live configuration cannot add executable filters to the status subprocess.
