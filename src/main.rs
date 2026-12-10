@@ -90,6 +90,7 @@ fn run(args: Args) -> Result<u8, String> {
         fs::read_to_string(&args.report)
             .map_err(|error| format!("cannot read report {}: {error}", args.report.display()))?
     };
+    let report = without_byte_order_mark(report);
     let repository = Repository::open(args.repo)?;
     let logs = logs::Logs::read(&args.logs, &args.log_files)?;
     let mut output = io::BufWriter::new(io::stdout().lock());
@@ -167,6 +168,15 @@ fn run(args: Args) -> Result<u8, String> {
     }
     output.flush().map_err(|error| error.to_string())?;
     Ok(exit_code)
+}
+
+/// A leading U+FEFF is a UTF-8 encoding signature, written by some Windows editors and shells, and
+/// not text of the first line. Later occurrences are content and stay visible.
+fn without_byte_order_mark(text: String) -> String {
+    match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    }
 }
 
 fn cell(text: &str) -> String {

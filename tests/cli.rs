@@ -437,6 +437,39 @@ fn invalid_utf8_reports_are_input_errors() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read report"));
 }
 
+/// Editors and shells on Windows, such as Notepad and Windows PowerShell's `Out-File -Encoding
+/// utf8`, start UTF-8 files with a byte order mark. It marks the encoding and is not text of the
+/// first line, so it must not turn the first statement or the log's command record unsupported.
+#[test]
+fn utf8_byte_order_marks_do_not_hide_the_first_line() {
+    let repository = Repository::new();
+    repository.write("README.md", "fixture\n");
+    repository.commit();
+    let log = tempfile::NamedTempFile::new().unwrap();
+    fs::write(log.path(), "\u{feff}$ pytest\r\n7 passed in 0.10s\r\n").unwrap();
+    let flag = format!("pytest={}", log.path().display());
+    let report = "\u{feff}File README.md exists\r\nRan `pytest`, 7 passed\r\n";
+    let output = repository.check_with(report, &["--log", &flag], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_verdict(&output, 1, "file at HEAD", "confirmed");
+    assert_verdict(&output, 2, "test counts in supplied log", "confirmed");
+    assert!(stdout(&output).contains("\n1\tFile README.md exists\t"));
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), report).unwrap();
+    let output = repository.check_with(
+        "",
+        &["--report", file.path().to_str().unwrap(), "--log", &flag],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+
+    // Only a leading mark is an encoding signature; one later in the text stays visible.
+    let output = repository.check("File README.md exists\n\u{feff}File README.md exists\n");
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_verdict(&output, 2, "unsupported", "not checkable");
+}
+
 #[cfg(unix)]
 #[test]
 fn stored_symlinks_count_as_blobs_without_reading_the_target() {

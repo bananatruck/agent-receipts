@@ -55,7 +55,7 @@ It is written in Rust with clap for arguments, regex for the fixed statement gra
 Git runs as a subprocess with global and system configuration excluded, replacement objects, filesystem monitor hooks, external diff drivers and lazy fetching disabled, and status computed from a private copy of the index.
 Each statement family started with a failing test.
 Integration tests build their own throwaway Git repositories under the system temp directory, and the log parsers are tested against captured Cargo, pytest 9.2.0 and Vitest 3.2.4 output.
-The suite has 97 tests (12 unit, 85 command-line), and CI runs the format check, clippy with warnings denied, the tests, a release build, and the demo.
+The suite has 98 tests (12 unit, 86 command-line), and CI runs the format check, clippy with warnings denied, the tests, a release build, and the demo.
 
 ## Challenges we ran into
 

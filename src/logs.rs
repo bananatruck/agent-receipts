@@ -35,6 +35,7 @@ impl Logs {
             }
             let contents =
                 fs::read_to_string(path).map_err(|e| format!("cannot read log {path}: {e}"))?;
+            let contents = crate::without_byte_order_mark(contents);
             if logs
                 .insert(command.to_owned(), contents.replace("\r\n", "\n"))
                 .is_some()

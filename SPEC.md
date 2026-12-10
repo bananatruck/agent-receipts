@@ -10,6 +10,7 @@ Missing evidence stays not checkable.
 ## Report grammar
 
 Reports are UTF-8 plain text or Markdown from stdin or a file, with one statement per line.
+A leading UTF-8 byte order mark is an encoding signature, not text, and is ignored in reports and logs.
 Keywords are case insensitive, but command records and paths match exactly.
 An optional Markdown bullet or numbered-list prefix and an optional final period are accepted.
 Hashes and individual paths may have one pair of backticks.
