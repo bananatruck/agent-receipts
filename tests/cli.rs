@@ -835,6 +835,38 @@ fn file_actions_on_directories_are_not_checkable() {
     }
 }
 
+/// An allowlist entry naming a directory cannot be matched, because the diff lists only the files
+/// inside it, so changes inside it leave the statement not checkable instead of contradicted. A
+/// change outside every entry still contradicts, whatever the directory entries mean.
+#[test]
+fn allowlists_naming_directories_are_not_checkable() {
+    let repository = Repository::new();
+    repository.write("README.md", "first\n");
+    repository.write("src/a.rs", "first\n");
+    repository.write("old/x.rs", "old\n");
+    let base = repository.commit();
+    repository.git(&["rm", "-r", "-q", "old"]);
+    repository.write("src/a.rs", "second\n");
+    repository.write("src/b.rs", "new\n");
+    repository.write("README.md", "second\n");
+    repository.commit();
+    let output = repository.check_with(
+        "Only touched src, old\nOnly touched src, old, README.md\nOnly touched src/a.rs, src/b.rs, old/x.rs, README.md\nOnly touched src/a.rs, old, README.md\n",
+        &["--base", &base],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    for (line, verdict) in [
+        (1, "contradicted"),
+        (2, "not checkable"),
+        (3, "confirmed"),
+        (4, "contradicted"),
+    ] {
+        assert_verdict(&output, line, "committed diff scope", verdict);
+    }
+    assert!(stdout(&output).contains("name each file"));
+}
+
 #[test]
 fn bare_push_checks_head_and_explicit_hashes_require_commit_objects() {
     let repository = Repository::new();

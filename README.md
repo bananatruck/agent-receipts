@@ -45,6 +45,7 @@ Directory prefixes and globs do not match groups of files.
 `Deleted` also accepts the source of a detected rename.
 `Did not modify` requires a literal file present at one or both diff endpoints.
 Directories, missing or case-mismatched paths, and paths inside submodules stay not checkable for exclusions.
+An allowlist entry naming a directory does not cover the files inside it: changes inside it make the allowlist not checkable, while a change outside every entry still contradicts it.
 An empty endpoint diff satisfies an allowlist and an exclusion of an existing file.
 
 ## Supply evidence

@@ -228,7 +228,26 @@ impl Repository {
             }
             let paths: Vec<_> = changes.iter().flat_map(|change| change.paths.iter()).collect();
             let matches = match claim {
-                DiffClaim::OnlyTouched(allowed) => paths.iter().all(|p| allowed.contains(p)),
+                DiffClaim::OnlyTouched(allowed) => {
+                    let unlisted: Vec<_> = paths.iter().filter(|p| !allowed.contains(p)).collect();
+                    if !unlisted.is_empty() {
+                        // The diff lists the files inside a directory, never the directory itself,
+                        // so changes inside a listed directory cannot be matched either way. A change
+                        // outside every entry still contradicts the allowlist.
+                        let mut directories = Vec::new();
+                        for path in allowed {
+                            let modes = [self.entry_mode(&base, path)?, self.entry_mode(&head, path)?];
+                            if modes.iter().any(|mode| mode.as_deref() == Some("040000")) {
+                                directories.push(path);
+                            }
+                        }
+                        let inside = |path: &str| directories.iter().any(|directory| path.strip_prefix(directory.as_str()).is_some_and(|rest| rest.starts_with('/')));
+                        if unlisted.iter().all(|path| inside(path)) {
+                            return Err("allowlist names a directory, but the diff lists only the files inside it; name each file".into());
+                        }
+                    }
+                    unlisted.is_empty()
+                }
                 DiffClaim::DidNotModify(path) => !paths.contains(&path),
                 DiffClaim::Action(action) => changes.iter().any(|change| match action {
                     PathAction::Added(path) => (change.status == "A" || change.status.starts_with('R')) && change.paths.last() == Some(path),

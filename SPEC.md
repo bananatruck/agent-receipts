@@ -55,6 +55,7 @@ No report text is executed.
 The allowlist can contain one path or several paths separated by comma and space outside backticks.
 An empty diff satisfies an allowlist or an exclusion of an existing file, but cannot confirm an addition, deletion, or rename.
 Exclusions of directories, paths absent at both endpoints, and submodule contents are not checkable.
+An allowlist entry naming a directory does not cover the files inside it: changes inside it make the allowlist not checkable, while a change outside every entry still contradicts it.
 File actions on directories and submodule entries are not checkable.
 A bare test count such as `77 tests passed` lacks a command and stays not checkable.
 
