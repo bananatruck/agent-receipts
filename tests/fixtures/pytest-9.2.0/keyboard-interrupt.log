@@ -1,0 +1,12 @@
+$ pytest -p no:cacheprovider test_interrupt.py
+============================= test session starts ==============================
+platform linux -- Python 3.14.10, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work/fixture
+collected 4 items
+
+test_interrupt.py ..
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+/work/fixture/test_interrupt.py:14: KeyboardInterrupt
+(to show a full traceback on KeyboardInterrupt use --full-trace)
+============================== 2 passed in 0.09s ===============================

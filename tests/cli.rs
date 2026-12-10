@@ -1836,6 +1836,49 @@ fn real_cargo_runs_contradict_targets_that_never_ran_or_exited_abnormally() {
     }
 }
 
+#[test]
+fn real_pytest_runs_contradict_interrupted_sessions() {
+    // Captured from pytest 9.2.0 with plugin autoloading disabled, stdout and
+    // stderr merged; only the fixture project path was replaced. Each session
+    // stopped early, so its summary counts only the tests that ran before the
+    // interruption, and pytest exited with status 2.
+    let repository = Repository::new();
+    let fixtures = Path::new("tests/fixtures/pytest-9.2.0");
+    for (fixture, command, counts) in [
+        (
+            "keyboard-interrupt",
+            "pytest -p no:cacheprovider test_interrupt.py",
+            "2 passed",
+        ),
+        (
+            "exit",
+            "pytest -p no:cacheprovider test_exit.py",
+            "1 passed",
+        ),
+        // --no-summary drops the ERROR collecting heading, leaving the banner.
+        (
+            "collection-no-summary",
+            "pytest -p no:cacheprovider --no-summary collection",
+            "0 passed, 1 failed",
+        ),
+    ] {
+        let log = fixtures.join(format!("{fixture}.log"));
+        let mapping = format!("{command}={}", log.display());
+        let output = repository.check_with(
+            &format!("Ran `{command}`, {counts}\n"),
+            &["--log", &mapping],
+            &[],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{fixture}: {}",
+            stdout(&output)
+        );
+        assert_verdict(&output, 1, "test counts in supplied log", "contradicted");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn missing_promisor_blobs_never_start_a_transport() {

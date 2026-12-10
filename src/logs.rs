@@ -570,6 +570,10 @@ const RULES: &[(&[Runner], Diagnostic, RulePattern)] = &[
     // counted, plain or as an underscore-decorated heading.
     (&[Pytest], Abnormal, Line(r"^INTERNALERROR>")),
     (&[Pytest], Abnormal, Line(r"^_*\s*ERROR collecting ")),
+    // pytest 9.2 src/_pytest/terminal.py _report_keyboardinterrupt: a session
+    // stopped by Ctrl-C, pytest.exit() or a collection error prints its reason
+    // inside `!` separators, and the summary counts only the tests that ran.
+    (&[Pytest], Abnormal, Line(r"^!+ (?:KeyboardInterrupt|_pytest\.outcomes\.Exit: |Interrupted: )")),
     // Jest: a suite that failed to run, optionally with its bullet.
     (&[Jest], Abnormal, Line(r"^(?:●\s*)?Test suite failed to run$")),
     // Vitest 3.2.4 packages/vitest/src/node/reporters/base.ts and logger.ts.
@@ -763,6 +767,11 @@ mod diagnostic_tests {
             ("ERROR collecting tests/test_fixture.py", &[Pytest], Some(Abnormal)),
             ("_____ ERROR collecting tests/test_fixture.py _____", &[Pytest], Some(Abnormal)),
             ("_____ test_assertion _____", NONE, None),
+            ("!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!", &[Pytest], Some(Abnormal)),
+            ("!!!!! _pytest.outcomes.Exit: stopped by the suite !!!!!", &[Pytest], Some(Abnormal)),
+            ("!!!!! Interrupted: 1 error during collection !!!!!", &[Pytest], Some(Abnormal)),
+            // --maxfail stops after failures that are already in the counts.
+            ("!!!!! stopping after 1 failures !!!!!", NONE, None),
             ("  ● Test suite failed to run", &[Jest], Some(Abnormal)),
             ("Test suite failed to run", &[Jest], Some(Abnormal)),
             ("     Errors  1 error", JAVASCRIPT, Some(Abnormal)),

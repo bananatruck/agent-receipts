@@ -164,6 +164,8 @@ Malformed or duplicate Jest suite summaries stay not checkable.
 A malformed `Test Files`, `Test Suites:` or `Type Errors` line makes the statement not checkable for both Vitest and Jest, whichever runner normally prints it.
 A repeated `Test Files`, `Test Suites:` or `Type Errors` summary does the same for both runners, even when its copies report failures that would otherwise contradict a statement of zero failures.
 Pytest collection-error headings, plain or decorated with underscores, contradict independently of the reported failure count.
+A pytest interruption banner, `KeyboardInterrupt`, `_pytest.outcomes.Exit:` or `Interrupted:` inside `!` separators, also contradicts, because the summary then counts only the tests that ran before the session stopped.
+The `stopping after N failures` banner of `--maxfail` is not an interruption of this kind, because the failures it stops on are in the counts.
 Ordinary stdout beginning with FAIL is not a Cargo runner status.
 Cargo diagnostics apply only to Cargo commands, pytest diagnostics only to pytest, and JavaScript diagnostics only to Vitest or Jest.
 All log evidence describes only what the supplied text contains, not execution, authenticity, repository identity, or freshness.

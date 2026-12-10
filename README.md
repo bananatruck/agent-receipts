@@ -84,6 +84,7 @@ Runner errors outside those test counts, such as crashes, internal errors, or un
 Cargo's `process didn't exit successfully:` cause contradicts even matching assertion counts, including quiet runs without suite announcements or an `error:` prefix on the cause.
 So does Cargo's `could not execute process` cause for a test binary that was never launched.
 Pytest collection errors, including underscore-decorated headings, contradict even matching failure counts.
+So does a pytest session interrupted by Ctrl-C, `pytest.exit()` or a collection error, whose summary counts only the tests that ran before it stopped.
 Vitest failed suites, unhandled errors, and source errors contradict even matching failure counts.
 In a stdout-only Vitest capture without those banners, more failed test files than failed tests also contradicts.
 Vitest type-test failures are already in its Tests count, so matching counts can confirm a statement that reports them.

@@ -54,8 +54,8 @@ Work began on November 24, 2026, after the event's stated start date.
 It is written in Rust with clap for arguments, regex for the fixed statement grammar, serde and serde_json for JSON, libc on Unix only so log files open without waiting on a pipe, and tempfile in tests.
 Git runs as a subprocess with global and system configuration excluded, replacement objects, filesystem monitor hooks, external diff drivers and lazy fetching disabled, and status computed from a private copy of the index.
 Each statement family started with a failing test.
-Integration tests build their own throwaway Git repositories under the system temp directory, and the log parsers are tested against captured Cargo and Vitest 3.2.4 output.
-The suite has 96 tests (12 unit, 84 command-line), and CI runs the format check, clippy with warnings denied, the tests, a release build, and the demo.
+Integration tests build their own throwaway Git repositories under the system temp directory, and the log parsers are tested against captured Cargo, pytest 9.2.0 and Vitest 3.2.4 output.
+The suite has 97 tests (12 unit, 85 command-line), and CI runs the format check, clippy with warnings denied, the tests, a release build, and the demo.
 
 ## Challenges we ran into
 

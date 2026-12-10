@@ -1,0 +1,10 @@
+$ pytest -p no:cacheprovider test_exit.py
+============================= test session starts ==============================
+platform linux -- Python 3.14.10, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work/fixture
+collected 3 items
+
+test_exit.py .
+
+!!!!!!!!!!!!!!!!! _pytest.outcomes.Exit: stopped by the suite !!!!!!!!!!!!!!!!!!
+============================== 1 passed in 0.09s ===============================
