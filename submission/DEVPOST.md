@@ -51,7 +51,7 @@ The README shows a synthetic report checked against this repository's real histo
 
 The project was built by AI coding agents directed by the author; the tools are listed in the disclosure below.
 Work began on November 24, 2026, after the event's stated start date.
-It is written in Rust with clap for arguments, regex for the fixed statement grammar, serde and serde_json for JSON, libc on Unix only so log files open without waiting on a pipe, and tempfile in tests.
+It is written in Rust with clap for arguments, regex for the fixed statement grammar, serde and serde_json for JSON, libc on Unix only so Git metadata such as the index opens without waiting on a pipe put in its place, and tempfile for the private status snapshot and for test repositories.
 Git runs as a subprocess with global and system configuration excluded, replacement objects, filesystem monitor hooks, external diff drivers and lazy fetching disabled, and status computed from a private copy of the index.
 Each statement family started with a failing test.
 Integration tests build their own throwaway Git repositories under the system temp directory, and the log parsers are tested against captured Cargo, pytest 9.2.0 and Vitest 3.2.4 output.
